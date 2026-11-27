@@ -1,0 +1,15 @@
+{
+  "name": "Retas del sábado",
+  "short_name": "Retas",
+  "description": "Confirma, paga y arma equipos para la reta del sábado.",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1410",
+  "theme_color": "#0b1410",
+  "lang": "es-MX",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
