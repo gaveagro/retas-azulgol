@@ -1,0 +1,800 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createClient } from '@supabase/supabase-js';
+import { balanceTeams, teamStrength, POS, POS_LABEL } from './teams.js';
+
+const sb = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, {
+  auth: { persistSession: false },
+});
+const APP_URL = (import.meta.env.VITE_APP_URL || window.location.origin + window.location.pathname).replace(/\/$/, '');
+
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+function getToken() {
+  const url = new URL(window.location.href);
+  const t = url.searchParams.get('t');
+  if (t) {
+    try { localStorage.setItem('retas_token', t); } catch {}
+    url.searchParams.delete('t');
+    window.history.replaceState({}, '', url.toString());
+    return t;
+  }
+  try { return localStorage.getItem('retas_token'); } catch { return null; }
+}
+
+const fmtDate = (iso) =>
+  new Date(iso).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Mexico_City' });
+const fmtTime = (iso) =>
+  new Date(iso).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
+const METHOD = { transfer: 'Transferencia', cash: 'Efectivo', prepaid: 'Adelantado' };
+const fmtShort = (iso) =>
+  new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
+const money = (n) => '$' + Math.round(n).toLocaleString('es-MX');
+const initials = (name) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+
+function Avatar({ name, team }) {
+  return <span className={'avatar' + (team ? ' t-' + team : '')}>{initials(name)}</span>;
+}
+
+function Stars({ value, onChange }) {
+  return (
+    <span className="stars">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} className={n <= (value || 0) ? 'on' : ''} onClick={() => onChange(n)} aria-label={n + ' estrellas'}>
+          ★
+        </button>
+      ))}
+    </span>
+  );
+}
+
+export default function App() {
+  const [token] = useState(getToken);
+  const [state, setState] = useState(null);
+  const [err, setErr] = useState('');
+  const [tab, setTab] = useState('partido');
+  const [toast, setToast] = useState('');
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    try {
+      setState(await rpc('retas_state', { p_token: token }));
+      setErr('');
+    } catch (e) {
+      setErr(e.message);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 20000);
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    return () => { clearInterval(id); window.removeEventListener('focus', onFocus); };
+  }, [load]);
+
+  const act = useCallback(
+    async (fn, args, msg) => {
+      try {
+        await rpc(fn, { p_token: token, ...args });
+        if (msg) { setToast(msg); setTimeout(() => setToast(''), 2200); }
+        await load();
+      } catch (e) {
+        setToast('⚠️ ' + e.message); setTimeout(() => setToast(''), 3500);
+      }
+    },
+    [token, load]
+  );
+
+  if (!token)
+    return (
+      <div className="center">
+        <div className="logo">⚽</div>
+        <h1>Retas del sábado</h1>
+        <p className="muted">Abre el link personal que te mandaron por WhatsApp.</p>
+      </div>
+    );
+  if (err && !state)
+    return (
+      <div className="center">
+        <div className="logo">⚽</div>
+        <h1>Algo falló</h1>
+        <p className="muted">{err}</p>
+        <button className="btn" onClick={load}>Reintentar</button>
+      </div>
+    );
+  if (!state) return <div className="center"><div className="spinner" /></div>;
+
+  const ctx = { state, act, token, load, setToast };
+  const isAdmin = state.me.is_admin;
+  const tabs = [
+    ['partido', 'Partido', '📅'],
+    ['pagos', 'Pagos', '💸'],
+    ['equipos', 'Equipos', '👕'],
+    ['calificar', 'Calificar', '⭐'],
+    ...(isAdmin ? [['admin', 'Admin', '⚙️']] : []),
+  ];
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div>
+          <div className="eyebrow">Retas del sábado</div>
+          <div className="hello">Hola, {state.me.name.split(' ')[0]}</div>
+        </div>
+        <span>
+          <button className="icon" onClick={load} aria-label="Actualizar">↻</button>
+          <button className="me-btn" onClick={() => setTab('perfil')} aria-label="Mi perfil"><Avatar name={state.me.name} /></button>
+        </span>
+      </header>
+      <main>
+        {!state.match ? (
+          <NoMatch isAdmin={isAdmin} go={() => setTab('admin')} />
+        ) : tab === 'partido' ? (
+          <Partido {...ctx} />
+        ) : tab === 'pagos' ? (
+          <Pagos {...ctx} />
+        ) : tab === 'equipos' ? (
+          <Equipos {...ctx} />
+        ) : tab === 'calificar' ? (
+          <Calificar {...ctx} />
+        ) : null}
+        {tab === 'admin' && isAdmin && <Admin {...ctx} />}
+        {tab === 'perfil' && <Perfil {...ctx} />}
+      </main>
+      <nav className="tabs">
+        {tabs.map(([k, label, icon]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+            <span>{icon}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+function NoMatch({ isAdmin, go }) {
+  return (
+    <div className="card center-card">
+      <p>Todavía no hay partido programado.</p>
+      {isAdmin && <button className="btn" onClick={go}>Crear partido</button>}
+    </div>
+  );
+}
+
+// Derivados comunes
+function useDerived(state) {
+  return useMemo(() => {
+    const byId = Object.fromEntries(state.players.map((p) => [p.id, p]));
+    const m = state.match;
+    // Los que ya pagaron tienen prioridad (por orden de pago); luego los demás por orden de confirmación.
+    const t = (x) => new Date(x).getTime();
+    const ins = state.rsvps
+      .filter((r) => r.status === 'in' && byId[r.player_id])
+      .sort((a, b) => (b.paid ? 1 : 0) - (a.paid ? 1 : 0) || (a.paid ? t(a.paid_at) - t(b.paid_at) : t(a.responded_at) - t(b.responded_at)));
+    const closed = !!(m?.rsvp_closes_at && Date.now() > t(m.rsvp_closes_at));
+    const payLate = !!(m?.pay_deadline && Date.now() > t(m.pay_deadline));
+    const confirmed = ins.slice(0, m?.max_players ?? 99);
+    const waitlist = ins.slice(m?.max_players ?? 99);
+    const outs = state.rsvps.filter((r) => r.status === 'out' && byId[r.player_id]);
+    const answered = new Set(state.rsvps.map((r) => r.player_id));
+    const pending = state.players.filter((p) => !answered.has(p.id));
+    const mine = state.rsvps.find((r) => r.player_id === state.me.id);
+    const perPerson = m ? Math.ceil(m.cost / Math.max(confirmed.length, m.min_players || 1)) : 0;
+    return { byId, ins, confirmed, waitlist, outs, pending, mine, perPerson, closed, payLate };
+  }, [state]);
+}
+
+function Partido({ state, act }) {
+  const m = state.match;
+  const d = useDerived(state);
+  const isAdmin = state.me.is_admin;
+  const myIdx = d.ins.findIndex((r) => r.player_id === state.me.id);
+  const [picker, setPicker] = useState(null);
+
+  const share = () => {
+    const lines = [
+      `⚽ *Reta ${fmtDate(m.starts_at)} ${fmtTime(m.starts_at)}* en ${m.venue}`,
+      `Van ${d.confirmed.length}/${m.max_players}` + (d.waitlist.length ? ` (+${d.waitlist.length} en espera)` : ''),
+      d.pending.length ? `Faltan por responder: ${d.pending.map((p) => p.name).join(', ')}` : '',
+      `Confirma y paga aquí 👉 ${APP_URL}`,
+    ].filter(Boolean);
+    window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+  };
+
+  const gate = () => {
+    const names = d.confirmed.map((r, i) => `${i + 1}. ${d.byId[r.player_id].name}`);
+    const text = `Hola Jessica, buen día. Esta es la lista para la cancha del ${fmtDate(m.starts_at)} a las ${fmtTime(m.starts_at)}:\n${names.join('\n')}\n¡Gracias!`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  };
+
+  const row = (r, i, extra) => {
+    const p = d.byId[r.player_id];
+    return (
+      <li key={r.player_id} onClick={isAdmin ? () => setPicker(p) : undefined}>
+        {i != null && <span className="num">{i + 1}</span>}
+        <Avatar name={p.name} />
+        <span className="grow">
+          {p.name}
+          <small>{POS_LABEL[p.primary_pos]}</small>
+        </span>
+        {extra}
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <section className="card hero">
+        <div className="hero-date">
+          <span className="cal">
+            <b>{new Date(m.starts_at).toLocaleDateString('es-MX', { month: 'short', timeZone: 'America/Mexico_City' })}</b>
+            {new Date(m.starts_at).toLocaleDateString('es-MX', { day: 'numeric', timeZone: 'America/Mexico_City' })}
+          </span>
+          <div>
+            <h2>{fmtDate(m.starts_at)}</h2>
+            <div className="muted">{fmtTime(m.starts_at)} · {m.venue}</div>
+          </div>
+        </div>
+        {(m.rsvp_closes_at || m.pay_deadline) && (
+          <div className="deadlines">
+            {m.rsvp_closes_at && <span className={d.closed ? 'pill bad' : 'pill'}>Confirmar hasta {fmtShort(m.rsvp_closes_at)}</span>}
+            {m.pay_deadline && <span className={d.payLate ? 'pill bad' : 'pill'}>Pagar hasta {fmtShort(m.pay_deadline)}</span>}
+          </div>
+        )}
+        {m.notes && <p className="note">{m.notes}</p>}
+        <div className="meter">
+          <div style={{ width: Math.min(100, (d.confirmed.length / m.max_players) * 100) + '%' }} />
+        </div>
+        <div className="meter-label">
+          <b>{d.confirmed.length}</b> de {m.max_players} confirmados
+          {d.confirmed.length < m.min_players && <span className="warn"> · faltan {m.min_players - d.confirmed.length} para el mínimo</span>}
+        </div>
+        <p className="hint center-text">Confirmar es comprometerte a pagar. Si confirmas y no vas, no hay reembolso. Los que pagan primero aseguran lugar.</p>
+        <div className="rsvp">
+          <button
+            disabled={d.closed && !isAdmin}
+            className={'btn big ' + (d.mine?.status === 'in' ? 'yes on' : 'yes')}
+            onClick={() => act('retas_rsvp', { p_match: m.id, p_status: 'in' }, '¡Listo, vas! Ahora paga en la pestaña Pagos')}
+          >
+            👍 Voy
+          </button>
+          <button
+            disabled={d.closed && !isAdmin}
+            className={'btn big ' + (d.mine?.status === 'out' ? 'no on' : 'no')}
+            onClick={() => act('retas_rsvp', { p_match: m.id, p_status: 'out' }, 'Anotado, no vas')}
+          >
+            😢 No voy
+          </button>
+        </div>
+        {d.closed && <p className="muted center-text small">Las confirmaciones ya cerraron.</p>}
+        {myIdx >= m.max_players && <p className="warn center-text">Estás en lista de espera (#{myIdx - m.max_players + 1}). Si pagas, subes en la lista.</p>}
+      </section>
+
+      {isAdmin && (
+        <div className="row-btns">
+          <button className="btn ghost grow" onClick={share}>Resumen al grupo</button>
+          <button className="btn ghost grow" onClick={gate}>Lista para la caseta</button>
+        </div>
+      )}
+      {isAdmin && <p className="hint">Toca a un jugador para marcarlo como que va o no va (si te respondió por WhatsApp).</p>}
+
+      <h3>Van ({d.confirmed.length})</h3>
+      <ul className="list">{d.confirmed.map((r, i) => row(r, i, r.paid ? <span className="pill ok">Pagado</span> : <span className="pill bad">Sin pagar</span>))}</ul>
+      {d.waitlist.length > 0 && (
+        <>
+          <h3>Lista de espera ({d.waitlist.length})</h3>
+          <ul className="list">{d.waitlist.map((r, i) => row(r, i))}</ul>
+        </>
+      )}
+      <h3>Sin responder ({d.pending.length})</h3>
+      <ul className="list dim">
+        {d.pending.map((p) => (
+          <li key={p.id} onClick={isAdmin ? () => setPicker(p) : undefined}>
+            <Avatar name={p.name} />
+            <span className="grow">{p.name}</span>
+          </li>
+        ))}
+      </ul>
+      <h3>No van ({d.outs.length})</h3>
+      <ul className="list dim">{d.outs.map((r) => row(r))}</ul>
+
+      {picker && (
+        <Sheet onClose={() => setPicker(null)} title={picker.name}>
+          <div className="stack">
+            {[['in', '👍 Va'], ['out', '😢 No va'], [null, 'Sin responder']].map(([s, l]) => (
+              <button key={l} className="btn wide" onClick={() => { act('retas_admin_set_rsvp', { p_match: m.id, p_player: picker.id, p_status: s }, 'Actualizado'); setPicker(null); }}>
+                {l}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function Sheet({ title, children, onClose }) {
+  return (
+    <div className="sheet-bg" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <b>{title}</b>
+          <button className="icon" onClick={onClose}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Pagos({ state, act, setToast }) {
+  const m = state.match;
+  const d = useDerived(state);
+  const isAdmin = state.me.is_admin;
+  const paid = d.confirmed.filter((r) => r.paid);
+  const collected = Math.min(m.cost, paid.length * d.perPerson);
+  const [picker, setPicker] = useState(null);
+  const iAmIn = d.mine?.status === 'in';
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(m.payment_info); setToast('Copiado'); setTimeout(() => setToast(''), 1500); } catch {}
+  };
+
+  const owe = d.confirmed.filter((r) => !r.paid && !r.claimed_paid);
+  const claimed = d.confirmed.filter((r) => !r.paid && r.claimed_paid);
+
+  const remind = () => {
+    const text = `💸 Reta ${fmtDate(m.starts_at)}: faltan de pagar ${owe.concat(claimed).map((r) => d.byId[r.player_id].name).join(', ')}. Son ${money(d.perPerson)} c/u. ${APP_URL}`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  };
+
+  const row = (r, extra) => {
+    const p = d.byId[r.player_id];
+    return (
+      <li key={r.player_id} onClick={isAdmin ? () => setPicker(r) : undefined}>
+        <Avatar name={p.name} />
+        <span className="grow">{p.name}</span>
+        {extra}
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <section className="card">
+        <div className="eyebrow">Cancha</div>
+        <div className="amount">{money(collected)} <span className="muted">de {money(m.cost)}</span></div>
+        <div className="meter"><div style={{ width: (collected / m.cost) * 100 + '%' }} /></div>
+        <div className="meter-label">
+          {paid.length}/{d.confirmed.length} pagados · <b>{money(d.perPerson)} por persona</b>
+        </div>
+        <small className="muted">Se divide entre los confirmados (mínimo {m.min_players}){d.closed ? '' : ' y puede bajar si se confirman más'}.</small>
+      </section>
+
+      {iAmIn && (
+        <section className="card">
+          {d.mine.paid ? (
+            <p className="ok-text">✅ Ya está registrado tu pago ({METHOD[d.mine.paid_method].toLowerCase()}). ¡Gracias!</p>
+          ) : (
+            <>
+              <div className="eyebrow">Tu pago: {money(d.perPerson)}</div>
+              {m.pay_deadline && <p className={d.payLate ? 'warn small' : 'muted small'}>Fecha límite: {fmtShort(m.pay_deadline)}</p>}
+              {m.payment_info ? (
+                <pre className="payinfo" onClick={copy}>{m.payment_info}<small>Toca para copiar</small></pre>
+              ) : (
+                <p className="muted">Pregunta al admin a qué cuenta transferir.</p>
+              )}
+              <button
+                className={'btn wide ' + (d.mine.claimed_paid ? 'ghost' : 'yes')}
+                onClick={() => act('retas_claim_paid', { p_match: m.id, p_claim: !d.mine.claimed_paid }, d.mine.claimed_paid ? 'Quitado' : 'Avisado. El admin lo confirma.')}
+              >
+                {d.mine.claimed_paid ? 'Deshacer "ya transferí"' : 'Ya transferí'}
+              </button>
+              <small className="muted">Si pagas en efectivo, el admin lo marca cuando lo reciba.</small>
+            </>
+          )}
+        </section>
+      )}
+
+      {isAdmin && (owe.length > 0 || claimed.length > 0) && (
+        <button className="btn ghost wide" onClick={remind}>Recordar a los que deben por WhatsApp</button>
+      )}
+      {isAdmin && <p className="hint">Toca a un jugador para registrar su pago.</p>}
+
+      {claimed.length > 0 && (
+        <>
+          <h3>Dicen que ya transfirieron ({claimed.length})</h3>
+          <ul className="list">{claimed.map((r) => row(r, <span className="pill warn">Por confirmar</span>))}</ul>
+        </>
+      )}
+      <h3>Confirmaron y no han pagado ({owe.length})</h3>
+      <ul className="list">{owe.map((r) => row(r, <span className="pill bad">Debe {money(d.perPerson)}</span>))}</ul>
+      <h3>Pagados ({paid.length})</h3>
+      <ul className="list">
+        {paid.map((r) => row(r, <span className="pill ok">{METHOD[r.paid_method]}</span>))}
+      </ul>
+
+      {picker && (
+        <Sheet onClose={() => setPicker(null)} title={d.byId[picker.player_id].name}>
+          <div className="stack">
+            {[['transfer', 'Transferencia'], ['cash', 'Efectivo']].map(([method, label]) =>
+              [1, 2].map((w) => (
+                <button key={method + w} className="btn wide yes" onClick={() => { act('retas_admin_set_paid', { p_match: m.id, p_player: picker.player_id, p_paid: true, p_method: method, p_weeks: w }, w > 1 ? 'Pago registrado (+1 sábado a favor)' : 'Pago registrado'); setPicker(null); }}>
+                  {label} · {w === 1 ? 'este sábado' : 'este y el próximo'}
+                </button>
+              ))
+            )}
+            <button className="btn wide no" onClick={() => { act('retas_admin_set_paid', { p_match: m.id, p_player: picker.player_id, p_paid: false, p_method: null }, 'Marcado sin pagar'); setPicker(null); }}>
+              No ha pagado
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function TeamColumn({ title, team, players, teams, onTap, showScore }) {
+  const list = players
+    .filter((p) => teams[p.id] === team)
+    .sort((a, b) => POS.indexOf(a.primary_pos) - POS.indexOf(b.primary_pos));
+  const st = teamStrength(players, teams, team);
+  return (
+    <div className={'team team-' + team}>
+      <div className="team-head">
+        <b>{title}</b>
+        <span>{st.n} jug.{showScore && ' · ' + st.total.toFixed(1)}</span>
+      </div>
+      {list.map((p) => (
+        <button key={p.id} className="team-row" onClick={onTap ? () => onTap(p) : undefined}>
+          <span className="pos">{p.primary_pos}</span>
+          <span className="grow">{p.name}</span>
+          {showScore && <small>{Number(p.score ?? 3).toFixed(1)}</small>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Equipos({ state, act }) {
+  const m = state.match;
+  const d = useDerived(state);
+  const isAdmin = state.me.is_admin;
+  const players = d.confirmed.map((r) => d.byId[r.player_id]);
+  const saved = Object.fromEntries(state.rsvps.filter((r) => r.team).map((r) => [r.player_id, r.team]));
+  const [draft, setDraft] = useState(null);
+  const teams = draft || saved;
+  const hasTeams = Object.keys(teams).length > 0;
+  const unassigned = players.filter((p) => !teams[p.id]);
+
+  if (!isAdmin) {
+    if (!m.teams_published || !hasTeams)
+      return <div className="card center-card"><p>Los equipos se publican cuando estén pagados los lugares.</p></div>;
+    const mine = teams[state.me.id];
+    return (
+      <>
+        {mine && (
+          <div className={'card banner team-' + mine}>
+            Juegas <b>{mine === 'casaca' ? 'CON casaca' : 'SIN casaca'}</b>
+          </div>
+        )}
+        <div className="teams">
+          <TeamColumn title="Con casaca" team="casaca" players={players} teams={teams} />
+          <TeamColumn title="Sin casaca" team="sin" players={players} teams={teams} />
+        </div>
+      </>
+    );
+  }
+
+  const move = (p) => setDraft({ ...teams, [p.id]: teams[p.id] === 'casaca' ? 'sin' : 'casaca' });
+
+  return (
+    <>
+      <section className="card">
+        <div className="eyebrow">Armar equipos</div>
+        <p className="muted small">
+          Usa a los {players.length} confirmados. Primero porteros, luego defensas, medios y delanteros, emparejando la calificación.
+          Toca un jugador para cambiarlo de equipo.
+        </p>
+        {players.filter((p) => p.primary_pos === 'POR').length < 2 && (
+          <p className="warn small">
+            Hay {players.filter((p) => p.primary_pos === 'POR').length} portero(s) confirmado(s). Si alguien tiene Portero como secundaria, cubre el otro arco.
+          </p>
+        )}
+        <div className="row-btns">
+          <button className="btn" onClick={() => setDraft(balanceTeams(players))}>Sortear balanceado</button>
+          <button className="btn ghost" onClick={() => setDraft(balanceTeams(players, { noise: 1.2 }))}>Otra opción</button>
+        </div>
+        {draft && (
+          <div className="row-btns">
+            <button className="btn yes" onClick={() => { act('retas_admin_set_teams', { p_match: m.id, p_teams: draft }, 'Equipos guardados'); setDraft(null); }}>
+              Guardar
+            </button>
+            <button className="btn ghost" onClick={() => setDraft(null)}>Descartar</button>
+          </div>
+        )}
+        {!draft && hasTeams && (
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={m.teams_published}
+              onChange={(e) => act('retas_admin_save_match', { p: { id: m.id, teams_published: e.target.checked } }, e.target.checked ? 'Equipos publicados' : 'Equipos ocultos')}
+            />
+            Publicar equipos para todos
+          </label>
+        )}
+      </section>
+      {hasTeams && (
+        <div className="teams">
+          <TeamColumn title="Con casaca" team="casaca" players={players} teams={teams} onTap={move} showScore />
+          <TeamColumn title="Sin casaca" team="sin" players={players} teams={teams} onTap={move} showScore />
+        </div>
+      )}
+      {hasTeams && unassigned.length > 0 && (
+        <p className="warn">Sin equipo: {unassigned.map((p) => p.name).join(', ')}. Vuelve a sortear para incluirlos.</p>
+      )}
+    </>
+  );
+}
+
+function Calificar({ state, act }) {
+  const m = state.match;
+  const d = useDerived(state);
+  const played = state.rsvps.filter((r) => r.status === 'in' && r.team);
+  const iPlayed = played.some((r) => r.player_id === state.me.id);
+  const others = played.filter((r) => r.player_id !== state.me.id);
+  const done = others.filter((r) => state.my_ratings[r.player_id]).length;
+
+  if (!m.ratings_open)
+    return <div className="card center-card"><p>Las calificaciones se abren al terminar el partido.</p></div>;
+  if (!iPlayed)
+    return <div className="card center-card"><p>Solo califican los que jugaron este partido.</p></div>;
+
+  return (
+    <>
+      <section className="card">
+        <div className="eyebrow">¿Cómo jugó cada quien hoy?</div>
+        <p className="muted small">1 a 5 estrellas. Es anónimo y sirve para que los equipos salgan parejos la próxima.</p>
+        <div className="meter"><div style={{ width: (others.length ? (done / others.length) * 100 : 0) + '%' }} /></div>
+        <div className="meter-label">{done} de {others.length} calificados</div>
+      </section>
+      <ul className="list">
+        {others.map((r) => {
+          const p = d.byId[r.player_id];
+          return (
+            <li key={r.player_id}>
+              <Avatar name={p.name} team={r.team} />
+              <span className="grow">{p.name}<small>{POS_LABEL[p.primary_pos]}</small></span>
+              <Stars value={state.my_ratings[r.player_id]} onChange={(n) => act('retas_rate', { p_match: m.id, p_ratee: r.player_id, p_stars: n })} />
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function toLocalInput(iso) {
+  const dt = new Date(iso);
+  const off = dt.getTimezoneOffset();
+  return new Date(dt.getTime() - off * 60000).toISOString().slice(0, 16);
+}
+function nextSaturday(h = 9, min = 30) {
+  const d = new Date();
+  d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+  d.setHours(h, min, 0, 0);
+  return d;
+}
+const nextSaturday930 = () => nextSaturday().toISOString();
+// Miércoles (3 días antes) / jueves (2 días antes) a las 23:59
+function beforeGame(days) {
+  const d = nextSaturday(23, 59);
+  d.setDate(d.getDate() - days);
+  return d.toISOString();
+}
+
+function Admin({ state, act, token, setToast }) {
+  const m = state.match;
+  const [players, setPlayers] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const [mf, setMf] = useState(null);
+
+  const loadPlayers = useCallback(async () => {
+    setPlayers(await rpc('retas_admin_players', { p_token: token }));
+  }, [token]);
+  useEffect(() => { loadPlayers(); }, [loadPlayers]);
+
+  useEffect(() => {
+    setMf(m ? { ...m, starts_local: toLocalInput(m.starts_at), closes_local: m.rsvp_closes_at ? toLocalInput(m.rsvp_closes_at) : '', pay_local: m.pay_deadline ? toLocalInput(m.pay_deadline) : '' } : null);
+  }, [m?.id]);
+
+  const saveMatch = async (data, msg) => {
+    await act('retas_admin_save_match', { p: data }, msg);
+  };
+
+  const newMatch = () =>
+    saveMatch(
+      { starts_at: nextSaturday930(), rsvp_closes_at: beforeGame(3), pay_deadline: beforeGame(2), venue: m?.venue || 'Azul Gol', cost: m?.cost || 1023, max_players: m?.max_players || 16, min_players: m?.min_players || 12, payment_info: m?.payment_info || '' },
+      'Partido creado'
+    );
+
+  const savePlayer = async (p) => {
+    try {
+      await rpc('retas_admin_save_player', { p_token: token, p });
+      setEdit(null);
+      await loadPlayers();
+      await act('retas_state', {}, 'Jugador guardado');
+    } catch (e) { setToast('⚠️ ' + e.message); }
+  };
+
+  const linkFor = (p) => `${APP_URL}/?t=${p.token}`;
+  const sendLink = (p) => {
+    const text = `Hola ${p.name.split(' ')[0]} ⚽ Este es tu link personal para las retas del sábado (confirmar, pagar y calificar). No lo compartas:\n${linkFor(p)}`;
+    const phone = (p.phone || '').replace(/\D/g, '');
+    window.open(`https://wa.me/${phone ? (phone.length === 10 ? '52' + phone : phone) : ''}?text=${encodeURIComponent(text)}`, '_blank');
+  };
+  const copyLink = async (p) => {
+    try { await navigator.clipboard.writeText(linkFor(p)); setToast('Link copiado'); setTimeout(() => setToast(''), 1500); } catch {}
+  };
+
+  return (
+    <>
+      {mf && (
+        <section className="card form">
+          <div className="eyebrow">Partido</div>
+          <label>Fecha y hora<input type="datetime-local" value={mf.starts_local} onChange={(e) => setMf({ ...mf, starts_local: e.target.value })} /></label>
+          <div className="two2">
+            <label>Cierre de confirmaciones<input type="datetime-local" value={mf.closes_local} onChange={(e) => setMf({ ...mf, closes_local: e.target.value })} /></label>
+            <label>Límite de pago<input type="datetime-local" value={mf.pay_local} onChange={(e) => setMf({ ...mf, pay_local: e.target.value })} /></label>
+          </div>
+          <label>Cancha<input value={mf.venue} onChange={(e) => setMf({ ...mf, venue: e.target.value })} /></label>
+          <div className="two">
+            <label>Costo cancha<input type="number" value={mf.cost} onChange={(e) => setMf({ ...mf, cost: e.target.value })} /></label>
+            <label>Cupo máx.<input type="number" value={mf.max_players} onChange={(e) => setMf({ ...mf, max_players: e.target.value })} /></label>
+            <label>Mínimo<input type="number" value={mf.min_players} onChange={(e) => setMf({ ...mf, min_players: e.target.value })} /></label>
+          </div>
+          <label>Datos para transferir<textarea rows={3} value={mf.payment_info} placeholder={'Banorte\nCLABE ...\nA nombre de ...'} onChange={(e) => setMf({ ...mf, payment_info: e.target.value })} /></label>
+          <label>Aviso<input value={mf.notes} placeholder="Ej. Lleva casaca naranja" onChange={(e) => setMf({ ...mf, notes: e.target.value })} /></label>
+          <button
+            className="btn yes wide"
+            onClick={() =>
+              saveMatch(
+                { id: mf.id, starts_at: new Date(mf.starts_local).toISOString(), rsvp_closes_at: mf.closes_local ? new Date(mf.closes_local).toISOString() : null, pay_deadline: mf.pay_local ? new Date(mf.pay_local).toISOString() : null, venue: mf.venue, cost: Number(mf.cost), max_players: Number(mf.max_players), min_players: Number(mf.min_players), payment_info: mf.payment_info, notes: mf.notes },
+                'Partido guardado'
+              )
+            }
+          >
+            Guardar partido
+          </button>
+          <label className="switch">
+            <input type="checkbox" checked={m.ratings_open} onChange={(e) => saveMatch({ id: m.id, ratings_open: e.target.checked }, e.target.checked ? 'Calificaciones abiertas' : 'Calificaciones cerradas')} />
+            Abrir calificaciones (después del partido)
+          </label>
+        </section>
+      )}
+      <button className="btn ghost wide" onClick={newMatch}>+ Crear partido del próximo sábado</button>
+
+      <h3>
+        Jugadores ({players?.filter((p) => p.active).length ?? '…'})
+        <button className="btn small" onClick={() => setEdit({ name: '', primary_pos: 'MED', secondary_pos: [], seed_rating: 3, is_admin: false, phone: '' })}>+ Agregar</button>
+      </h3>
+      <ul className="list">
+        {players?.map((p) => (
+          <li key={p.id} className={p.active ? '' : 'dim'}>
+            <Avatar name={p.name} />
+            <span className="grow" onClick={() => setEdit({ ...p })}>
+              {p.name} {p.is_admin && <span className="pill">admin</span>}
+              <small>
+                {p.primary_pos}{p.secondary_pos?.length ? ' / ' + p.secondary_pos.join(', ') : ''} · ★ {Number(p.score).toFixed(1)} ({p.votes} votos){p.prepaid_weeks > 0 ? ` · ${p.prepaid_weeks} sáb. a favor` : ''}
+              </small>
+            </span>
+            <button className="icon" onClick={() => copyLink(p)} title="Copiar link">🔗</button>
+            <button className="icon" onClick={() => sendLink(p)} title="Mandar por WhatsApp">💬</button>
+          </li>
+        ))}
+      </ul>
+
+      {edit && (
+        <Sheet title={edit.id ? 'Editar jugador' : 'Nuevo jugador'} onClose={() => setEdit(null)}>
+          <div className="form">
+            <label>Nombre o apodo<input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+            <label>Celular (opcional, 10 dígitos)<input inputMode="tel" value={edit.phone || ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></label>
+            <div className="lbl">Posición principal</div>
+            <div className="chips">
+              {POS.map((x) => (
+                <button key={x} className={edit.primary_pos === x ? 'chip on' : 'chip'} onClick={() => setEdit({ ...edit, primary_pos: x, secondary_pos: edit.secondary_pos.filter((s) => s !== x) })}>
+                  {POS_LABEL[x]}
+                </button>
+              ))}
+            </div>
+            <div className="lbl">Posiciones secundarias</div>
+            <div className="chips">
+              {POS.filter((x) => x !== edit.primary_pos).map((x) => (
+                <button
+                  key={x}
+                  className={edit.secondary_pos.includes(x) ? 'chip on' : 'chip'}
+                  onClick={() => setEdit({ ...edit, secondary_pos: edit.secondary_pos.includes(x) ? edit.secondary_pos.filter((s) => s !== x) : [...edit.secondary_pos, x] })}
+                >
+                  {POS_LABEL[x]}
+                </button>
+              ))}
+            </div>
+            <div className="lbl">Nivel inicial (mientras no haya calificaciones)</div>
+            <Stars value={Number(edit.seed_rating)} onChange={(n) => setEdit({ ...edit, seed_rating: n })} />
+            <label>Sábados pagados por adelantado<input type="number" min="0" value={edit.prepaid_weeks ?? 0} onChange={(e) => setEdit({ ...edit, prepaid_weeks: e.target.value })} /></label>
+            <label className="switch"><input type="checkbox" checked={edit.is_admin} onChange={(e) => setEdit({ ...edit, is_admin: e.target.checked })} />Es admin</label>
+            {edit.id && <label className="switch"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} />Activo en el grupo</label>}
+            <button
+              className="btn yes wide"
+              disabled={!edit.name.trim()}
+              onClick={() => savePlayer({ id: edit.id, name: edit.name.trim(), phone: edit.phone || '', primary_pos: edit.primary_pos, secondary_pos: edit.secondary_pos, seed_rating: edit.seed_rating, is_admin: edit.is_admin, active: edit.active ?? true, prepaid_weeks: Number(edit.prepaid_weeks ?? 0) })}
+            >
+              Guardar
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function Perfil({ state, act, token }) {
+  const me = state.me;
+  const [prof, setProf] = useState(null);
+  const [f, setF] = useState({ primary_pos: me.primary_pos, secondary_pos: me.secondary_pos || [], phone: me.phone || '' });
+  useEffect(() => { rpc('retas_profile', { p_token: token }).then(setProf).catch(() => {}); }, [token]);
+
+  return (
+    <>
+      <section className="card profile-head">
+        <Avatar name={me.name} />
+        <div>
+          <h2>{me.name}</h2>
+          <div className="muted small">{POS_LABEL[me.primary_pos]}{me.secondary_pos?.length ? ' · también ' + me.secondary_pos.map((x) => POS_LABEL[x].toLowerCase()).join(', ') : ''}</div>
+        </div>
+      </section>
+      <div className="stats">
+        <div className="card"><b>{prof?.played ?? '–'}</b><span>partidos</span></div>
+        <div className="card"><b>{me.prepaid_weeks}</b><span>sáb. a favor</span></div>
+        <div className="card"><b>{prof?.ratings_given ?? '–'}</b><span>calificaciones dadas</span></div>
+      </div>
+      <section className="card form">
+        <div className="eyebrow">Mis posiciones</div>
+        <div className="lbl">Principal</div>
+        <div className="chips">
+          {POS.map((x) => (
+            <button key={x} className={f.primary_pos === x ? 'chip on' : 'chip'} onClick={() => setF({ ...f, primary_pos: x, secondary_pos: f.secondary_pos.filter((s) => s !== x) })}>{POS_LABEL[x]}</button>
+          ))}
+        </div>
+        <div className="lbl">También puedo jugar de</div>
+        <div className="chips">
+          {POS.filter((x) => x !== f.primary_pos).map((x) => (
+            <button key={x} className={f.secondary_pos.includes(x) ? 'chip on' : 'chip'} onClick={() => setF({ ...f, secondary_pos: f.secondary_pos.includes(x) ? f.secondary_pos.filter((s) => s !== x) : [...f.secondary_pos, x] })}>{POS_LABEL[x]}</button>
+          ))}
+        </div>
+        <label>Celular<input inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
+        <button className="btn yes wide" onClick={() => act('retas_update_profile', { p: f }, 'Perfil guardado')}>Guardar</button>
+      </section>
+      {prof?.history?.length > 0 && (
+        <>
+          <h3>Mis sábados</h3>
+          <ul className="list">
+            {prof.history.map((h) => (
+              <li key={h.starts_at}>
+                <span className="grow">{fmtDate(h.starts_at)}<small>{h.status === 'in' ? (h.team ? (h.team === 'casaca' ? 'Con casaca' : 'Sin casaca') : 'Confirmado') : 'No fue'}</small></span>
+                {h.status === 'in' && (h.paid ? <span className="pill ok">{METHOD[h.paid_method]}</span> : <span className="pill bad">Sin pagar</span>)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="hint">Entras con tu link personal. No lo compartas: quien lo tenga puede confirmar por ti.</p>
+    </>
+  );
+}
