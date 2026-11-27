@@ -13,16 +13,44 @@ async function rpc(fn, args) {
   return data;
 }
 
+// El token se queda en la URL a propósito: al "Agregar a inicio" el ícono abre con tu link personal
+// (en iPhone la app instalada no comparte datos con Safari).
 function getToken() {
   const url = new URL(window.location.href);
-  const t = url.searchParams.get('t');
-  if (t) {
-    try { localStorage.setItem('retas_token', t); } catch {}
-    url.searchParams.delete('t');
-    window.history.replaceState({}, '', url.toString());
-    return t;
+  let t = url.searchParams.get('t');
+  if (!t) {
+    try { t = localStorage.getItem('retas_token'); } catch {}
+    if (t) { url.searchParams.set('t', t); window.history.replaceState({}, '', url.toString()); }
   }
-  try { return localStorage.getItem('retas_token'); } catch { return null; }
+  if (t) { try { localStorage.setItem('retas_token', t); } catch {} }
+  // Si la app se mudó de dirección, manda a cada quien a la nueva con su mismo link.
+  const moved = import.meta.env.VITE_MOVED_TO;
+  if (moved && t) { window.location.replace(moved.replace(/\/$/, '') + '/?t=' + encodeURIComponent(t)); return null; }
+  return t;
+}
+
+const isStandalone = () =>
+  window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+function InstallBanner() {
+  const [hidden, setHidden] = useState(() => {
+    try { return isStandalone() || localStorage.getItem('retas_install_hidden') === '1'; } catch { return isStandalone(); }
+  });
+  if (hidden) return null;
+  const close = () => { try { localStorage.setItem('retas_install_hidden', '1'); } catch {} setHidden(true); };
+  return (
+    <div className="card install">
+      <span className="grow small">
+        <b>Ponla en tu pantalla de inicio</b>
+        <br />
+        {isIOS()
+          ? <>En Safari toca <b>Compartir</b> ⬆️ y luego <b>Agregar a inicio</b>.</>
+          : <>En Chrome toca el menú <b>⋮</b> y luego <b>Agregar a la pantalla principal</b> o <b>Instalar app</b>.</>}
+      </span>
+      <button className="icon" onClick={close} aria-label="Cerrar">✕</button>
+    </div>
+  );
 }
 
 const fmtDate = (iso) =>
@@ -131,6 +159,7 @@ export default function App() {
         </span>
       </header>
       <main>
+        {tab === 'partido' && <InstallBanner />}
         {!state.match ? (
           <NoMatch isAdmin={isAdmin} go={() => setTab('admin')} />
         ) : tab === 'partido' ? (

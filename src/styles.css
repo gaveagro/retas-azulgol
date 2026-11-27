@@ -120,3 +120,5 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .stats .card { text-align: center; padding: 12px 6px; }
 .stats b { display: block; font-size: 24px; }
 .stats span { font-size: 12px; color: var(--muted); }
+.install { display: flex; gap: 10px; align-items: flex-start; border-color: var(--green-d); }
+.top { padding-top: max(18px, env(safe-area-inset-top)); }
