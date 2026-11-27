@@ -587,7 +587,7 @@ function Equipos({ state, act }) {
   );
 }
 
-function Calificar({ state, act, token }) {
+function Calificar({ state, act, token, setTab, setToast }) {
   const m = state.match;
   const d = useDerived(state);
   const played = state.rsvps.filter((r) => r.status === 'in' && r.team);
@@ -598,7 +598,7 @@ function Calificar({ state, act, token }) {
   if (!m.ratings_open || !iPlayed)
     return (
       <>
-        <InitialRatings state={state} token={token} />
+        <InitialRatings state={state} token={token} setTab={setTab} setToast={setToast} />
         <p className="hint center-text">
           {!m.ratings_open
             ? 'Las calificaciones del partido se abren solas 1 hora después de que empieza.'
@@ -946,13 +946,23 @@ function RateNudge({ token, total, go }) {
   );
 }
 
-function InitialRatings({ state, token }) {
+function InitialRatings({ state, token, setTab, setToast }) {
   const [mine, setMine] = useInitialRatings(token);
   const others = state.players.filter((p) => p.id !== state.me.id);
   const done = mine ? others.filter((p) => mine[p.id]).length : 0;
   const rate = async (p, n) => {
-    setMine({ ...mine, [p.id]: n });
-    try { await rpc('retas_rate_initial', { p_token: token, p_ratee: p.id, p_stars: n }); } catch {}
+    const prev = mine?.[p.id];
+    setMine((m) => ({ ...m, [p.id]: n }));
+    try {
+      await rpc('retas_rate_initial', { p_token: token, p_ratee: p.id, p_stars: n });
+    } catch (e) {
+      setMine((m) => ({ ...m, [p.id]: prev }));
+      setToast('⚠️ No se guardó, revisa tu internet'); setTimeout(() => setToast(''), 3000);
+    }
+  };
+  const finish = () => {
+    setToast(`✅ Guardadas ${done} calificaciones. ¡Gracias!`); setTimeout(() => setToast(''), 2500);
+    setTab('partido');
   };
   return (
     <>
@@ -963,17 +973,22 @@ function InitialRatings({ state, token }) {
           Si no conoces a alguien, déjalo en blanco.
         </p>
         <div className="meter"><div style={{ width: (others.length ? (done / others.length) * 100 : 0) + '%' }} /></div>
-        <div className="meter-label">{done} de {others.length} calificados</div>
+        <div className="meter-label">{done} de {others.length} calificados · <span className="ok-text">se guarda solo al tocar las estrellas</span></div>
       </section>
       <ul className="list">
         {others.map((p) => (
           <li key={p.id}>
             <Avatar name={p.name} />
-            <span className="grow">{p.name}<small>{p.nickname ? `"${p.nickname}" · ` : ''}{POS_LABEL[p.primary_pos]}</small></span>
+            <span className="grow">{p.name}<small>{p.nickname ? `"${p.nickname}" · ` : ''}{POS_LABEL[p.primary_pos]}{mine?.[p.id] ? ' · ✓ guardado' : ''}</small></span>
             <Stars value={mine?.[p.id]} onChange={(n) => rate(p, n)} />
           </li>
         ))}
       </ul>
+      <div className="sticky-cta">
+        <button className="btn yes wide" onClick={finish}>
+          {done ? `Listo, terminar (${done} de ${others.length})` : 'Terminar después'}
+        </button>
+      </div>
     </>
   );
 }
