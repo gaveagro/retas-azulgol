@@ -64,7 +64,7 @@ export const inviteText = (name, link) =>
   `📲 *Para tenerla como app en tu celular:*\n` +
   `• iPhone: ábrelo en *Safari* (si se abre en WhatsApp, toca "Abrir en Safari"), luego Compartir ⬆️ → *Agregar a inicio*.\n` +
   `• Android: ábrelo en *Chrome*, menú ⋮ → *Instalar app* o *Agregar a la pantalla principal*.`;
-const METHOD = { transfer: 'Transferencia', cash: 'Efectivo', prepaid: 'Adelantado' };
+const METHOD = { transfer: 'Transferencia', cash: 'Efectivo', prepaid: 'Adelantado', card: 'Tarjeta' };
 const fmtShort = (iso) =>
   new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
 const money = (n) => '$' + Math.round(n).toLocaleString('es-MX');
@@ -103,6 +103,24 @@ export default function App() {
       setErr(e.message);
     }
   }, [token]);
+
+  // Al regresar de Mercado Pago confirmamos el pago con el servidor (que lo consulta en Mercado Pago).
+  useEffect(() => {
+    if (!token) return;
+    const url = new URL(window.location.href);
+    const pid = url.searchParams.get('payment_id') || url.searchParams.get('collection_id');
+    if (!pid) return;
+    const st = url.searchParams.get('status') || url.searchParams.get('collection_status');
+    ['payment_id', 'collection_id', 'status', 'collection_status', 'external_reference', 'payment_type', 'merchant_order_id',
+     'preference_id', 'site_id', 'processing_mode', 'merchant_account_id'].forEach((k) => url.searchParams.delete(k));
+    window.history.replaceState({}, '', url.toString());
+    if (pid === 'null') return;
+    sb.functions.invoke('retas-mp', { body: { action: 'verify', token, payment_id: pid } }).then(({ data }) => {
+      setToast(data?.paid ? '✅ ¡Pago con tarjeta recibido!' : st === 'pending' || st === 'in_process' ? 'Tu pago está en revisión' : 'El pago no se completó');
+      setTimeout(() => setToast(''), 3500);
+      load();
+    });
+  }, [token, load]);
 
   useEffect(() => {
     load();
@@ -377,7 +395,7 @@ function Sheet({ title, children, onClose }) {
   );
 }
 
-function Pagos({ state, act, setToast }) {
+function Pagos({ state, act, setToast, token }) {
   const m = state.match;
   const d = useDerived(state);
   const isAdmin = state.me.is_admin;
@@ -385,6 +403,18 @@ function Pagos({ state, act, setToast }) {
   const collected = Math.min(m.cost, paid.length * d.perPerson);
   const [picker, setPicker] = useState(null);
   const iAmIn = d.mine?.status === 'in';
+  const [quote, setQuote] = useState(null);
+  const [paying, setPaying] = useState(false);
+  useEffect(() => {
+    if (m.card_enabled) rpc('retas_card_quote', { p_token: token, p_match: m.id }).then(setQuote).catch(() => {});
+  }, [m.id, m.card_enabled, d.confirmed.length, token]);
+  const payCard = async () => {
+    setPaying(true);
+    const { data, error } = await sb.functions.invoke('retas-mp', { body: { action: 'create', token, match_id: m.id, return_url: window.location.href } });
+    if (data?.url) { window.location.href = data.url; return; }
+    setPaying(false);
+    setToast('⚠️ ' + (data?.error || error?.message || 'No se pudo abrir Mercado Pago')); setTimeout(() => setToast(''), 3500);
+  };
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(m.payment_info); setToast('Copiado'); setTimeout(() => setToast(''), 1500); } catch {}
@@ -440,6 +470,12 @@ function Pagos({ state, act, setToast }) {
               >
                 {d.mine.claimed_paid ? 'Deshacer "ya transferí"' : 'Ya transferí'}
               </button>
+              {quote?.enabled && (
+                <button className="btn wide card-btn" disabled={paying} onClick={payCard}>
+                  {paying ? 'Abriendo Mercado Pago…' : `💳 Pagar con tarjeta · ${money(quote.total)}`}
+                  <small>Incluye {money(quote.total - quote.base)} de comisión de Mercado Pago. Se marca pagado solo.</small>
+                </button>
+              )}
               <small className="muted">Si pagas en efectivo, el admin lo marca cuando lo reciba.</small>
             </>
           )}
@@ -727,6 +763,7 @@ function Admin({ state, act, token, setToast }) {
             <input type="checkbox" checked={m.ratings_forced} onChange={(e) => saveMatch({ id: m.id, ratings_open: e.target.checked }, e.target.checked ? 'Calificaciones abiertas' : 'Calificaciones cerradas')} />
             Abrir calificaciones ya (se abren solas 1 h después de empezar)
           </label>
+          <CardSettings m={m} act={act} />
         </section>
       )}
       <button className="btn ghost wide" onClick={newMatch}>+ Crear partido del próximo sábado</button>
@@ -989,6 +1026,28 @@ function InitialRatings({ state, token, setTab, setToast }) {
           {done ? `Listo, terminar (${done} de ${others.length})` : 'Terminar después'}
         </button>
       </div>
+    </>
+  );
+}
+
+function CardSettings({ m, act }) {
+  const [pct, setPct] = useState(m.card_fee_pct ?? 3.49);
+  const [fixed, setFixed] = useState(m.card_fee_fixed ?? 4);
+  const save = (enabled) =>
+    act('retas_admin_card_settings', { p_match: m.id, p_enabled: enabled, p_pct: Number(pct), p_fixed: Number(fixed) }, 'Pago con tarjeta actualizado');
+  return (
+    <>
+      <label className="switch">
+        <input type="checkbox" checked={!!m.card_enabled} onChange={(e) => save(e.target.checked)} />
+        Aceptar pago con tarjeta (Mercado Pago)
+      </label>
+      {m.card_enabled && (
+        <div className="two2">
+          <label>Comisión %<input type="number" step="0.01" value={pct} onChange={(e) => setPct(e.target.value)} onBlur={() => save(true)} /></label>
+          <label>Cargo fijo $<input type="number" step="0.5" value={fixed} onChange={(e) => setFixed(e.target.value)} onBlur={() => save(true)} /></label>
+        </div>
+      )}
+      {m.card_enabled && <p className="hint">Se suma al que paga con tarjeta, con IVA incluido.</p>}
     </>
   );
 }

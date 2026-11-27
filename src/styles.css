@@ -137,3 +137,8 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .nudge small { display: block; color: var(--muted); font-size: 13px; }
 .nudge > span:last-child { font-size: 24px; color: var(--muted); }
 .sticky-cta { position: sticky; bottom: calc(70px + env(safe-area-inset-bottom)); padding: 12px 0 4px; background: linear-gradient(transparent, var(--bg) 35%); }
+.card-btn { background: #009ee3; color: #fff; border-color: #009ee3; display: flex; flex-direction: column; gap: 2px; }
+.card-btn small { font-weight: 400; font-size: 12px; opacity: .9; }
+.form input, .form textarea { min-width: 0; max-width: 100%; }
+.form .two2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.form .two { grid-template-columns: repeat(3, minmax(0, 1fr)); }
