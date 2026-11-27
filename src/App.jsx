@@ -101,6 +101,7 @@ export default function App() {
       setErr('');
     } catch (e) {
       setErr(e.message);
+      if (/Link no válido/.test(e.message)) { try { localStorage.removeItem('retas_token'); } catch {} }
     }
   }, [token]);
 
@@ -155,9 +156,20 @@ export default function App() {
     return (
       <div className="center">
         <div className="logo">⚽</div>
-        <h1>Algo falló</h1>
-        <p className="muted">{err}</p>
-        <button className="btn" onClick={load}>Reintentar</button>
+        {/Link no válido/.test(err) ? (
+          <>
+            <h1>Este link no funciona</h1>
+            <p className="muted">
+              Puede que se haya cortado al copiarlo. Pide a un admin que te lo reenvíe y ábrelo tocándolo directo en WhatsApp, sin copiar y pegar.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1>Algo falló</h1>
+            <p className="muted">{err}. Revisa tu internet.</p>
+            <button className="btn" onClick={load}>Reintentar</button>
+          </>
+        )}
       </div>
     );
   if (!state) return <div className="center"><div className="spinner" /></div>;
