@@ -57,6 +57,13 @@ const fmtDate = (iso) =>
   new Date(iso).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Mexico_City' });
 const fmtTime = (iso) =>
   new Date(iso).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
+export const inviteText = (name, link) =>
+  `Hola ${name.split(' ')[0]} ⚽ Ya tenemos app para las retas del sábado: ahí confirmas, ves cuánto toca pagar, te tocan equipo y calificas al final.\n\n` +
+  `Este es *tu link personal* (no lo compartas):\n${link}\n\n` +
+  `La primera vez te pide tu nombre completo y tus posiciones.\n\n` +
+  `📲 *Para tenerla como app en tu celular:*\n` +
+  `• iPhone: ábrelo en *Safari* (si se abre en WhatsApp, toca "Abrir en Safari"), luego Compartir ⬆️ → *Agregar a inicio*.\n` +
+  `• Android: ábrelo en *Chrome*, menú ⋮ → *Instalar app* o *Agregar a la pantalla principal*.`;
 const METHOD = { transfer: 'Transferencia', cash: 'Efectivo', prepaid: 'Adelantado' };
 const fmtShort = (iso) =>
   new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
@@ -84,6 +91,7 @@ export default function App() {
   const [state, setState] = useState(null);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState('partido');
+  useEffect(() => { window.scrollTo(0, 0); }, [tab]);
   const [toast, setToast] = useState('');
 
   const load = useCallback(async () => {
@@ -136,7 +144,14 @@ export default function App() {
     );
   if (!state) return <div className="center"><div className="spinner" /></div>;
 
-  const ctx = { state, act, token, load, setToast };
+  const ctx = { state, act, token, load, setToast, setTab };
+  if (!state.me.onboarded)
+    return (
+      <div className="app">
+        <Onboarding {...ctx} />
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    );
   const isAdmin = state.me.is_admin;
   const tabs = [
     ['partido', 'Partido', '📅'],
@@ -160,6 +175,7 @@ export default function App() {
       </header>
       <main>
         {tab === 'partido' && <InstallBanner />}
+        {tab === 'partido' && <RateNudge token={token} total={state.players.length - 1} go={() => setTab('calificar')} />}
         {!state.match ? (
           <NoMatch isAdmin={isAdmin} go={() => setTab('admin')} />
         ) : tab === 'partido' ? (
@@ -284,7 +300,6 @@ function Partido({ state, act }) {
           <b>{d.confirmed.length}</b> de {m.max_players} confirmados
           {d.confirmed.length < m.min_players && <span className="warn"> · faltan {m.min_players - d.confirmed.length} para el mínimo</span>}
         </div>
-        <p className="hint center-text">Confirmar es comprometerte a pagar. Si confirmas y no vas, no hay reembolso. Los que pagan primero aseguran lugar.</p>
         <div className="rsvp">
           <button
             disabled={d.closed && !isAdmin}
@@ -572,7 +587,7 @@ function Equipos({ state, act }) {
   );
 }
 
-function Calificar({ state, act }) {
+function Calificar({ state, act, token }) {
   const m = state.match;
   const d = useDerived(state);
   const played = state.rsvps.filter((r) => r.status === 'in' && r.team);
@@ -580,10 +595,17 @@ function Calificar({ state, act }) {
   const others = played.filter((r) => r.player_id !== state.me.id);
   const done = others.filter((r) => state.my_ratings[r.player_id]).length;
 
-  if (!m.ratings_open)
-    return <div className="card center-card"><p>Las calificaciones se abren al terminar el partido.</p></div>;
-  if (!iPlayed)
-    return <div className="card center-card"><p>Solo califican los que jugaron este partido.</p></div>;
+  if (!m.ratings_open || !iPlayed)
+    return (
+      <>
+        <InitialRatings state={state} token={token} />
+        <p className="hint center-text">
+          {!m.ratings_open
+            ? 'Las calificaciones del partido se abren solas 1 hora después de que empieza.'
+            : 'Las calificaciones del partido son solo para los que jugaron.'}
+        </p>
+      </>
+    );
 
   return (
     <>
@@ -664,7 +686,7 @@ function Admin({ state, act, token, setToast }) {
 
   const linkFor = (p) => `${APP_URL}/?t=${p.token}`;
   const sendLink = (p) => {
-    const text = `Hola ${p.name.split(' ')[0]} ⚽ Este es tu link personal para las retas del sábado (confirmar, pagar y calificar). No lo compartas:\n${linkFor(p)}`;
+    const text = inviteText(p.name, linkFor(p));
     const phone = (p.phone || '').replace(/\D/g, '');
     window.open(`https://wa.me/${phone ? (phone.length === 10 ? '52' + phone : phone) : ''}?text=${encodeURIComponent(text)}`, '_blank');
   };
@@ -702,8 +724,8 @@ function Admin({ state, act, token, setToast }) {
             Guardar partido
           </button>
           <label className="switch">
-            <input type="checkbox" checked={m.ratings_open} onChange={(e) => saveMatch({ id: m.id, ratings_open: e.target.checked }, e.target.checked ? 'Calificaciones abiertas' : 'Calificaciones cerradas')} />
-            Abrir calificaciones (después del partido)
+            <input type="checkbox" checked={m.ratings_forced} onChange={(e) => saveMatch({ id: m.id, ratings_open: e.target.checked }, e.target.checked ? 'Calificaciones abiertas' : 'Calificaciones cerradas')} />
+            Abrir calificaciones ya (se abren solas 1 h después de empezar)
           </label>
         </section>
       )}
@@ -720,7 +742,7 @@ function Admin({ state, act, token, setToast }) {
             <span className="grow" onClick={() => setEdit({ ...p })}>
               {p.name} {p.is_admin && <span className="pill">admin</span>}
               <small>
-                {p.primary_pos}{p.secondary_pos?.length ? ' / ' + p.secondary_pos.join(', ') : ''} · ★ {Number(p.score).toFixed(1)} ({p.votes} votos){p.prepaid_weeks > 0 ? ` · ${p.prepaid_weeks} sáb. a favor` : ''}
+                {p.primary_pos}{p.secondary_pos?.length ? ' / ' + p.secondary_pos.join(', ') : ''} · ★ {Number(p.score).toFixed(1)} ({p.votes} votos){p.prepaid_weeks > 0 ? ` · ${p.prepaid_weeks} sáb. a favor` : ''}{p.onboarded ? ` · ✓ perfil · calificó a ${p.rated_others}` : ' · sin entrar'}
               </small>
             </span>
             <button className="icon" onClick={() => copyLink(p)} title="Copiar link">🔗</button>
@@ -773,43 +795,111 @@ function Admin({ state, act, token, setToast }) {
   );
 }
 
+const FOOT = { der: 'Derecho', izq: 'Izquierdo', ambos: 'Ambos' };
+
+function ProfileForm({ me, onSave, cta, required }) {
+  const [f, setF] = useState({
+    name: me.name || '', nickname: me.nickname || '', phone: me.phone || '', foot: me.foot || '',
+    birthday: me.birthday || '', primary_pos: me.primary_pos, secondary_pos: me.secondary_pos || [],
+  });
+  const ok = f.name.trim().split(/\s+/).length >= 2;
+  return (
+    <div className="form">
+      <label>Nombre completo<input value={f.name} placeholder="Nombre y apellidos" onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      {required && !ok && <p className="warn small">Escribe nombre y apellido, así te anotamos en la caseta.</p>}
+      <label>¿Cómo te dicen? (opcional)<input value={f.nickname} placeholder="Apodo" onChange={(e) => setF({ ...f, nickname: e.target.value })} /></label>
+      <label>Celular (WhatsApp)<input inputMode="tel" value={f.phone} placeholder="10 dígitos" onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
+      <div className="lbl">Posición principal</div>
+      <div className="chips">
+        {POS.map((x) => (
+          <button key={x} className={f.primary_pos === x ? 'chip on' : 'chip'} onClick={() => setF({ ...f, primary_pos: x, secondary_pos: f.secondary_pos.filter((s) => s !== x) })}>{POS_LABEL[x]}</button>
+        ))}
+      </div>
+      <div className="lbl">También puedo jugar de</div>
+      <div className="chips">
+        {POS.filter((x) => x !== f.primary_pos).map((x) => (
+          <button key={x} className={f.secondary_pos.includes(x) ? 'chip on' : 'chip'} onClick={() => setF({ ...f, secondary_pos: f.secondary_pos.includes(x) ? f.secondary_pos.filter((s) => s !== x) : [...f.secondary_pos, x] })}>{POS_LABEL[x]}</button>
+        ))}
+      </div>
+      <div className="lbl">Pie hábil</div>
+      <div className="chips">
+        {Object.entries(FOOT).map(([k, v]) => (
+          <button key={k} className={f.foot === k ? 'chip on' : 'chip'} onClick={() => setF({ ...f, foot: k })}>{v}</button>
+        ))}
+      </div>
+      <label>Cumpleaños (opcional, para felicitarte)<input type="date" value={f.birthday} onChange={(e) => setF({ ...f, birthday: e.target.value })} /></label>
+      <button className="btn yes wide" disabled={required && !ok} onClick={() => onSave({ ...f, onboarded: true })}>{cta}</button>
+    </div>
+  );
+}
+
+function Onboarding({ state, act, setTab }) {
+  return (
+    <div className="onboard">
+      <div className="logo">⚽</div>
+      <h1>¡Bienvenido a las retas!</h1>
+      <p className="muted">Antes de empezar, completa tu perfil. Con tus posiciones armamos equipos parejos.</p>
+      <section className="card">
+        <ProfileForm me={state.me} required cta="Listo, entrar" onSave={async (p) => { await act('retas_update_profile', { p }, '¡Listo! Ahora califica a tus compañeros'); setTab('calificar'); }} />
+      </section>
+    </div>
+  );
+}
+
+const SAMPLE_BADGES = [
+  ['⚽', 'Goleador del mes', 'Más goles en el mes'],
+  ['🎯', 'Asistidor', '5 asistencias'],
+  ['🧤', 'Muralla', 'Portería en cero'],
+  ['🔥', 'Racha', '4 sábados seguidos'],
+  ['💸', 'Pagador puntual', 'Pagó antes del miércoles'],
+  ['⭐', 'MVP', 'El más votado del partido'],
+];
+
 function Perfil({ state, act, token }) {
   const me = state.me;
   const [prof, setProf] = useState(null);
-  const [f, setF] = useState({ primary_pos: me.primary_pos, secondary_pos: me.secondary_pos || [], phone: me.phone || '' });
+  const [editing, setEditing] = useState(false);
   useEffect(() => { rpc('retas_profile', { p_token: token }).then(setProf).catch(() => {}); }, [token]);
 
   return (
     <>
       <section className="card profile-head">
         <Avatar name={me.name} />
-        <div>
+        <div className="grow">
           <h2>{me.name}</h2>
-          <div className="muted small">{POS_LABEL[me.primary_pos]}{me.secondary_pos?.length ? ' · también ' + me.secondary_pos.map((x) => POS_LABEL[x].toLowerCase()).join(', ') : ''}</div>
+          <div className="muted small">
+            {me.nickname ? `"${me.nickname}" · ` : ''}{POS_LABEL[me.primary_pos]}
+            {me.secondary_pos?.length ? ' · también ' + me.secondary_pos.map((x) => POS_LABEL[x].toLowerCase()).join(', ') : ''}
+            {me.foot ? ' · pie ' + FOOT[me.foot].toLowerCase() : ''}
+          </div>
         </div>
+        <button className="btn small" onClick={() => setEditing(true)}>Editar</button>
       </section>
       <div className="stats">
         <div className="card"><b>{prof?.played ?? '–'}</b><span>partidos</span></div>
         <div className="card"><b>{me.prepaid_weeks}</b><span>sáb. a favor</span></div>
         <div className="card"><b>{prof?.ratings_given ?? '–'}</b><span>calificaciones dadas</span></div>
       </div>
-      <section className="card form">
-        <div className="eyebrow">Mis posiciones</div>
-        <div className="lbl">Principal</div>
-        <div className="chips">
-          {POS.map((x) => (
-            <button key={x} className={f.primary_pos === x ? 'chip on' : 'chip'} onClick={() => setF({ ...f, primary_pos: x, secondary_pos: f.secondary_pos.filter((s) => s !== x) })}>{POS_LABEL[x]}</button>
+
+      <h3>Próximamente <span className="pill">ejemplo</span></h3>
+      <section className="card preview">
+        <div className="stats">
+          <div><b>7</b><span>goles</span></div>
+          <div><b>4</b><span>asistencias</span></div>
+          <div><b>2</b><span>veces MVP</span></div>
+          <div><b>🔥 5</b><span>sábados seguidos</span></div>
+          <div><b>4.3★</b><span>calificación</span></div>
+          <div><b>#3</b><span>en la tabla</span></div>
+        </div>
+        <div className="lbl">Insignias que podrás ganar</div>
+        <div className="badges">
+          {SAMPLE_BADGES.map(([icon, title, sub]) => (
+            <div key={title} className="badge"><span>{icon}</span><b>{title}</b><small>{sub}</small></div>
           ))}
         </div>
-        <div className="lbl">También puedo jugar de</div>
-        <div className="chips">
-          {POS.filter((x) => x !== f.primary_pos).map((x) => (
-            <button key={x} className={f.secondary_pos.includes(x) ? 'chip on' : 'chip'} onClick={() => setF({ ...f, secondary_pos: f.secondary_pos.includes(x) ? f.secondary_pos.filter((s) => s !== x) : [...f.secondary_pos, x] })}>{POS_LABEL[x]}</button>
-          ))}
-        </div>
-        <label>Celular<input inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
-        <button className="btn yes wide" onClick={() => act('retas_update_profile', { p: f }, 'Perfil guardado')}>Guardar</button>
+        <p className="muted small">Así se verán tus estadísticas cuando empecemos a registrar goles, asistencias y MVP.</p>
       </section>
+
       {prof?.history?.length > 0 && (
         <>
           <h3>Mis sábados</h3>
@@ -824,6 +914,66 @@ function Perfil({ state, act, token }) {
         </>
       )}
       <p className="hint">Entras con tu link personal. No lo compartas: quien lo tenga puede confirmar por ti.</p>
+      {editing && (
+        <Sheet title="Editar perfil" onClose={() => setEditing(false)}>
+          <ProfileForm me={me} cta="Guardar" onSave={(p) => { act('retas_update_profile', { p }, 'Perfil guardado'); setEditing(false); }} />
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function useInitialRatings(token) {
+  const [mine, setMine] = useState(null);
+  const reload = useCallback(() => rpc('retas_my_initial_ratings', { p_token: token }).then(setMine).catch(() => setMine({})), [token]);
+  useEffect(() => { reload(); }, [reload]);
+  return [mine, setMine];
+}
+
+function RateNudge({ token, total, go }) {
+  const [mine] = useInitialRatings(token);
+  if (!mine) return null;
+  const n = Object.keys(mine).length;
+  if (n >= total) return null;
+  return (
+    <button className="card nudge" onClick={go}>
+      <span className="grow">
+        <b>⭐ Califica a tus compañeros</b>
+        <small>Llevas {n} de {total}. Con esto armamos equipos parejos.</small>
+      </span>
+      <span>›</span>
+    </button>
+  );
+}
+
+function InitialRatings({ state, token }) {
+  const [mine, setMine] = useInitialRatings(token);
+  const others = state.players.filter((p) => p.id !== state.me.id);
+  const done = mine ? others.filter((p) => mine[p.id]).length : 0;
+  const rate = async (p, n) => {
+    setMine({ ...mine, [p.id]: n });
+    try { await rpc('retas_rate_initial', { p_token: token, p_ratee: p.id, p_stars: n }); } catch {}
+  };
+  return (
+    <>
+      <section className="card">
+        <div className="eyebrow">Calificación inicial</div>
+        <p className="muted small">
+          ¿Qué tan bueno es cada quien? 1 a 5 estrellas. Es anónimo y nadie ve tus votos; solo sirve para que los equipos salgan parejos.
+          Si no conoces a alguien, déjalo en blanco.
+        </p>
+        <div className="meter"><div style={{ width: (others.length ? (done / others.length) * 100 : 0) + '%' }} /></div>
+        <div className="meter-label">{done} de {others.length} calificados</div>
+      </section>
+      <ul className="list">
+        {others.map((p) => (
+          <li key={p.id}>
+            <Avatar name={p.name} />
+            <span className="grow">{p.name}<small>{p.nickname ? `"${p.nickname}" · ` : ''}{POS_LABEL[p.primary_pos]}</small></span>
+            <Stars value={mine?.[p.id]} onChange={(n) => rate(p, n)} />
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
