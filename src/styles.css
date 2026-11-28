@@ -158,3 +158,9 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .stepper b { min-width: 28px; text-align: center; font-size: 22px; font-variant-numeric: tabular-nums; }
 .statline { font-size: 14px; white-space: nowrap; }
 .list.flat { margin: 6px -14px -4px; background: transparent; border: 0; }
+.admin-rounds { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.admin-rounds summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.round-edit { margin: 8px 0 12px; }
+.round-edit > input { margin-top: 6px; }
+.list li.tap { cursor: pointer; }
+.list li .btn.small { flex: none; }

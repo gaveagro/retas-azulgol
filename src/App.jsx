@@ -369,7 +369,10 @@ function Partido({ state, act }) {
       {isAdmin && <p className="hint">Toca a un jugador para marcarlo como que va o no va (si te respondió por WhatsApp).</p>}
 
       <h3>Van ({d.confirmed.length})</h3>
-      <ul className="list">{d.confirmed.map((r, i) => row(r, i, r.paid ? <span className="pill ok">Pagado</span> : <span className="pill bad">Sin pagar</span>))}</ul>
+      <ul className="list">{d.confirmed.map((r, i) => row(r, i, <>
+        {r.no_show && <span className="pill warn">No vino</span>}
+        {r.paid ? <span className="pill ok">Pagado</span> : <span className="pill bad">Sin pagar</span>}
+      </>))}</ul>
       {d.waitlist.length > 0 && (
         <>
           <h3>Lista de espera ({d.waitlist.length})</h3>
@@ -396,6 +399,16 @@ function Partido({ state, act }) {
                 {l}
               </button>
             ))}
+            {(() => {
+              const r = state.rsvps.find((x) => x.player_id === picker.id && x.status === 'in');
+              if (!r) return null;
+              return (
+                <button className="btn wide no" onClick={() => { act('retas_admin_no_show', { p_match: m.id, p_player: picker.id, p_no_show: !r.no_show }, r.no_show ? 'Marcado: sí vino' : 'Marcado: no vino'); setPicker(null); }}>
+                  {r.no_show ? '↩️ Sí vino (quitar "No vino")' : '🚫 Confirmó y no vino'}
+                </button>
+              );
+            })()}
+            <p className="muted small">"No vino" lo deja en la lista y con su pago pendiente, pero no cuenta como que jugó.</p>
           </div>
         </Sheet>
       )}
@@ -588,9 +601,14 @@ function Equipos({ state, act }) {
   const m = state.match;
   const d = useDerived(state);
   const isAdmin = state.me.is_admin;
-  const players = d.confirmed.map((r) => d.byId[r.player_id]);
-  const saved = Object.fromEntries(state.rsvps.filter((r) => r.team).map((r) => [r.player_id, r.team]));
+  const confirmedIds = new Set(d.confirmed.map((r) => r.player_id));
+  const rsvpOf = Object.fromEntries(state.rsvps.map((r) => [r.player_id, r]));
+  const players = d.ins.filter((r) => !r.no_show && (confirmedIds.has(r.player_id) || r.team)).map((r) => d.byId[r.player_id]);
+  const noShows = d.ins.filter((r) => r.no_show).map((r) => d.byId[r.player_id]);
+  const saved = Object.fromEntries(state.rsvps.filter((r) => r.team && !r.no_show).map((r) => [r.player_id, r.team]));
   const [draft, setDraft] = useState(null);
+  const [tapped, setTapped] = useState(null);
+  const [adding, setAdding] = useState(false);
   const teams = draft || saved;
   const hasTeams = Object.keys(teams).length > 0;
   const unassigned = players.filter((p) => !teams[p.id]);
@@ -614,7 +632,10 @@ function Equipos({ state, act }) {
     );
   }
 
-  const move = (p) => setDraft({ ...teams, [p.id]: teams[p.id] === 'casaca' ? 'sin' : 'casaca' });
+  const move = (p) => (draft ? setDraft({ ...teams, [p.id]: teams[p.id] === 'casaca' ? 'sin' : 'casaca' }) : setTapped(p));
+  const setTeam = (p, team, msg) => { act('retas_admin_set_team', { p_match: m.id, p_player: p.id, p_team: team }, msg); setTapped(null); setAdding(false); };
+  const teamName = (t) => (t === 'casaca' ? 'Con casaca' : 'Sin casaca');
+  const others = state.players.filter((p) => !teams[p.id]);
 
   return (
     <>
@@ -659,7 +680,56 @@ function Equipos({ state, act }) {
         </div>
       )}
       {hasTeams && unassigned.length > 0 && (
-        <p className="warn">Sin equipo: {unassigned.map((p) => p.name).join(', ')}. Vuelve a sortear para incluirlos.</p>
+        <p className="warn">Sin equipo: {unassigned.map((p) => p.name).join(', ')}. Usa "Meter a alguien" o vuelve a sortear.</p>
+      )}
+      {hasTeams && !draft && (
+        <>
+          <button className="btn wide" onClick={() => setAdding(true)}>➕ Meter a alguien de última hora</button>
+          <p className="hint">Toca a un jugador para cambiarlo de equipo, sacarlo o marcar que no vino. Se guarda al momento.</p>
+        </>
+      )}
+      {noShows.length > 0 && (
+        <>
+          <h3>No vinieron ({noShows.length})</h3>
+          <ul className="list dim">
+            {noShows.map((p) => (
+              <li key={p.id} onClick={() => setTapped(p)}><Avatar name={p.name} /><span className="grow">{p.name}</span><span className="pill warn">No vino</span></li>
+            ))}
+          </ul>
+        </>
+      )}
+      {tapped && (
+        <Sheet title={tapped.name} onClose={() => setTapped(null)}>
+          <div className="stack">
+            {['casaca', 'sin'].filter((t) => t !== saved[tapped.id]).map((t) => (
+              <button key={t} className="btn wide yes" onClick={() => setTeam(tapped, t, 'Ahora juega ' + teamName(t).toLowerCase())}>
+                {saved[tapped.id] ? 'Pasar a ' : 'Meter a '}{teamName(t).toLowerCase()}
+              </button>
+            ))}
+            {rsvpOf[tapped.id]?.no_show ? (
+              <button className="btn wide" onClick={() => { act('retas_admin_no_show', { p_match: m.id, p_player: tapped.id, p_no_show: false }, 'Marcado: sí vino'); setTapped(null); }}>↩️ Sí vino</button>
+            ) : (
+              <>
+                <button className="btn wide no" onClick={() => { act('retas_admin_no_show', { p_match: m.id, p_player: tapped.id, p_no_show: true }, 'Marcado: no vino'); setTapped(null); }}>🚫 No vino (sigue debiendo su pago)</button>
+                {saved[tapped.id] && <button className="btn wide ghost" onClick={() => setTeam(tapped, null, 'Sacado del equipo')}>Sacar del equipo</button>}
+              </>
+            )}
+          </div>
+        </Sheet>
+      )}
+      {adding && (
+        <Sheet title="Meter de última hora" onClose={() => setAdding(false)}>
+          <p className="muted small">Queda confirmado en el partido y en el equipo que elijas.</p>
+          <ul className="list flat">
+            {others.map((p) => (
+              <li key={p.id}>
+                <span className="grow">{p.name}<small>{rsvpOf[p.id]?.status === 'in' ? 'Confirmado' : rsvpOf[p.id]?.status === 'out' ? 'Había dicho que no' : 'Sin responder'}</small></span>
+                <button className="btn small" onClick={() => setTeam(p, 'casaca', p.name + ' entra con casaca')}>Casaca</button>
+                <button className="btn small" onClick={() => setTeam(p, 'sin', p.name + ' entra sin casaca')}>Sin</button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
       )}
     </>
   );
@@ -668,7 +738,7 @@ function Equipos({ state, act }) {
 function Calificar({ state, act, token, setTab, setToast }) {
   const m = state.match;
   const d = useDerived(state);
-  const played = state.rsvps.filter((r) => r.status === 'in' && r.team);
+  const played = state.rsvps.filter((r) => r.status === 'in' && r.team && !r.no_show);
   const iPlayed = played.some((r) => r.player_id === state.me.id);
   const others = played.filter((r) => r.player_id !== state.me.id);
   const done = others.filter((r) => state.my_ratings[r.player_id]).length;
@@ -1123,9 +1193,9 @@ function MatchStats({ state, token, setToast }) {
   const isAdmin = state.me.is_admin;
   const [sum, setSum] = useState(null);
   const [mine, setMine] = useState(null);
-  const [score, setScore] = useState(null);
+  const [rounds, setRounds] = useState(null);
   const [edit, setEdit] = useState(null);
-  const played = state.rsvps.filter((r) => r.status === 'in' && r.team && d.byId[r.player_id]);
+  const played = state.rsvps.filter((r) => r.status === 'in' && r.team && !r.no_show && d.byId[r.player_id]);
   const iPlayed = played.some((r) => r.player_id === state.me.id);
 
   const reload = useCallback(() => rpc('retas_match_summary', { p_token: token, p_match: m.id }).then(setSum).catch(() => {}), [token, m.id]);
@@ -1133,7 +1203,7 @@ function MatchStats({ state, token, setToast }) {
   useEffect(() => {
     if (!sum) return;
     if (!mine) { const s = sum.stats[state.me.id]; setMine({ goals: s?.goals ?? 0, assists: s?.assists ?? 0 }); }
-    if (!score) setScore({ c: sum.score_casaca ?? '', s: sum.score_sin ?? '' });
+    if (!rounds) setRounds(sum.rounds?.length ? sum.rounds : sum.score_casaca != null ? [{ c: sum.score_casaca, s: sum.score_sin, note: '' }] : [{ c: '', s: '', note: '' }]);
   }, [sum]); // eslint-disable-line
 
   const call = async (fn, args, msg) => {
@@ -1149,27 +1219,49 @@ function MatchStats({ state, token, setToast }) {
   const votes = sum.mvp_votes || {};
   const top = Math.max(0, ...Object.values(votes));
   const leaders = top ? Object.keys(votes).filter((k) => votes[k] === top) : [];
+  const canTap = (id) => isAdmin || (iPlayed && id !== state.me.id && sum.stats[id]);
   const name = (id) => { const p = d.byId[id]; return p ? (p.nickname || p.name.split(' ')[0]) : '?'; };
   const team = (t) => played.filter((r) => r.team === t).map((r) => r.player_id);
-  const hasScore = sum.score_casaca != null && sum.score_sin != null;
+  const saved = sum.rounds?.length ? sum.rounds : sum.score_casaca != null ? [{ c: sum.score_casaca, s: sum.score_sin, note: '' }] : [];
+  const checks = sum.checks || {};
+  const setRound = (i, k, v) => setRounds(rounds.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
 
   return (
     <>
       <section className="card">
-        <div className="eyebrow">Marcador final</div>
-        <div className="scoreline">
-          <div><span>Con casaca</span><b>{sum.score_casaca ?? '–'}</b></div>
-          <i>–</i>
-          <div><b>{sum.score_sin ?? '–'}</b><span>Sin casaca</span></div>
-        </div>
-        {!hasScore && <p className="muted small center-text">Un admin anota el marcador al terminar.</p>}
-        {isAdmin && (
-          <div className="row-btns">
-            <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Casaca" value={score.c} onChange={(e) => setScore({ ...score, c: e.target.value })} />
-            <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Sin" value={score.s} onChange={(e) => setScore({ ...score, s: e.target.value })} />
-            <button className="btn yes" disabled={score.c === '' || score.s === ''}
-              onClick={() => call('retas_admin_set_score', { p_casaca: Number(score.c), p_sin: Number(score.s) }, 'Marcador guardado')}>Guardar</button>
+        <div className="eyebrow">Marcador{saved.length > 1 ? 'es' : ' final'}</div>
+        {saved.length === 0 && <p className="muted small center-text">Un admin anota el marcador al terminar.</p>}
+        {saved.map((r, i) => (
+          <div key={i}>
+            {saved.length > 1 && <div className="lbl center-text">Partido {i + 1}{r.note ? ' · ' + r.note : ''}</div>}
+            <div className="scoreline">
+              <div><span>Con casaca</span><b>{r.c}</b></div>
+              <i>–</i>
+              <div><b>{r.s}</b><span>Sin casaca</span></div>
+            </div>
           </div>
+        ))}
+        {isAdmin && (
+          <details className="admin-rounds">
+            <summary>✏️ Editar marcador{saved.length > 1 ? 'es' : ''}</summary>
+            {rounds.map((r, i) => (
+              <div key={i} className="round-edit">
+                <div className="lbl">Partido {i + 1}</div>
+                <div className="row-btns">
+                  <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Casaca" value={r.c} onChange={(e) => setRound(i, 'c', e.target.value)} />
+                  <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Sin" value={r.s} onChange={(e) => setRound(i, 's', e.target.value)} />
+                  {rounds.length > 1 && <button className="btn ghost" onClick={() => setRounds(rounds.filter((_, j) => j !== i))} aria-label="Quitar">✕</button>}
+                </div>
+                <input placeholder="Nota (ej. cambiamos a Juan y Pepe de equipo)" value={r.note || ''} onChange={(e) => setRound(i, 'note', e.target.value)} />
+              </div>
+            ))}
+            <div className="row-btns">
+              <button className="btn" onClick={() => setRounds([...rounds, { c: '', s: '', note: '' }])}>➕ Otro marcador</button>
+              <button className="btn yes grow" disabled={rounds.some((r) => r.c === '' || r.s === '')}
+                onClick={() => call('retas_admin_set_rounds', { p_rounds: rounds.map((r) => ({ c: Number(r.c), s: Number(r.s), note: r.note || '' })) }, 'Marcador guardado')}>Guardar</button>
+            </div>
+            <p className="muted small">Si a media reta reacomodaron equipos, agrega otro marcador y anota el cambio en la nota.</p>
+          </details>
         )}
         {leaders.length > 0 && <p className="mvp-line">⭐ MVP {leaders.length > 1 ? '(empate)' : ''}: <b>{leaders.map(name).join(', ')}</b> · {top} voto{top > 1 ? 's' : ''}</p>}
       </section>
@@ -1215,24 +1307,48 @@ function MatchStats({ state, token, setToast }) {
             {team(t).sort((a, b) => (sum.stats[b]?.goals ?? 0) - (sum.stats[a]?.goals ?? 0)).map((id) => {
               const s = sum.stats[id];
               return (
-                <li key={id} onClick={isAdmin ? () => setEdit({ id, goals: s?.goals ?? 0, assists: s?.assists ?? 0 }) : undefined}>
-                  <span className="grow">{d.byId[id].name}{!s && <small>sin anotar</small>}</span>
+                <li key={id} className={canTap(id) ? 'tap' : ''} onClick={canTap(id) ? () => setEdit({ id, goals: s?.goals ?? 0, assists: s?.assists ?? 0 }) : undefined}>
+                  <span className="grow">{d.byId[id].name}
+                    {!s ? <small>sin anotar</small> : (checks[id] || s.admin) && (
+                      <small>{s.admin ? 'corregido por admin' : ''}{checks[id]?.ok ? ` ✓ ${checks[id].ok} de acuerdo` : ''}{checks[id]?.no ? ` · ✗ ${checks[id].no} dice${checks[id].no > 1 ? 'n' : ''} que no` : ''}</small>
+                    )}
+                  </span>
                   {s && <span className="statline">{s.goals > 0 && `⚽ ${s.goals}`} {s.assists > 0 && `👟 ${s.assists}`}{!s.goals && !s.assists && '—'}</span>}
+                  {checks[id]?.no > 0 && <span className="pill bad">✗ {checks[id].no}</span>}
                   {votes[id] > 0 && <span className="pill warn">⭐ {votes[id]}</span>}
-                  {isAdmin && <span className="muted small">✏️</span>}
+                  {sum.my_checks?.[id] != null && <span className="muted small">{sum.my_checks[id] ? '👍' : '👎'}</span>}
                 </li>
               );
             })}
           </ul>
         </section>
       ))}
+      {iPlayed && <p className="hint">¿Alguien se puso goles de más? Tócalo y di si sus números son correctos. Los admins ven las dudas y corrigen.</p>}
       {isAdmin && <p className="hint">Como admin, toca a cualquiera para corregir sus números. Tu corrección queda fija y el jugador ya no la puede cambiar.</p>}
 
       {edit && (
         <Sheet title={d.byId[edit.id].name} onClose={() => setEdit(null)}>
-          <Stepper label="⚽ Goles" value={edit.goals} onChange={(goals) => setEdit({ ...edit, goals })} />
-          <Stepper label="👟 Asistencias" value={edit.assists} onChange={(assists) => setEdit({ ...edit, assists })} />
-          <button className="btn yes wide" onClick={() => { call('retas_admin_set_stats', { p_player: edit.id, p_goals: edit.goals, p_assists: edit.assists }, 'Corregido'); setEdit(null); }}>Guardar corrección</button>
+          {iPlayed && edit.id !== state.me.id && sum.stats[edit.id] && (
+            <>
+              <p>Anotó <b>{sum.stats[edit.id].goals} gol{sum.stats[edit.id].goals === 1 ? '' : 'es'}</b> y <b>{sum.stats[edit.id].assists} asistencia{sum.stats[edit.id].assists === 1 ? '' : 's'}</b>. ¿Es correcto?</p>
+              <div className="row-btns">
+                <button className={'btn grow yes' + (sum.my_checks?.[edit.id] === true ? ' on' : '')} onClick={() => { call('retas_check_stats', { p_player: edit.id, p_ok: true }, '👍 Gracias'); setEdit(null); }}>👍 Sí</button>
+                <button className={'btn grow no' + (sum.my_checks?.[edit.id] === false ? ' on' : '')} onClick={() => { call('retas_check_stats', { p_player: edit.id, p_ok: false }, '👎 Anotado, un admin lo revisa'); setEdit(null); }}>👎 No, está mal</button>
+              </div>
+              {sum.my_checks?.[edit.id] != null && (
+                <button className="btn wide ghost" onClick={() => { call('retas_check_stats', { p_player: edit.id, p_ok: null }, 'Quitado'); setEdit(null); }}>Quitar mi respuesta</button>
+              )}
+            </>
+          )}
+          {isAdmin && (
+            <>
+              {checks[edit.id] && <p className="muted small">✓ {checks[edit.id].ok} de acuerdo · ✗ {checks[edit.id].no} en desacuerdo. Al corregir se reinician.</p>}
+              <div className="lbl">Corregir (admin)</div>
+              <Stepper label="⚽ Goles" value={edit.goals} onChange={(goals) => setEdit({ ...edit, goals })} />
+              <Stepper label="👟 Asistencias" value={edit.assists} onChange={(assists) => setEdit({ ...edit, assists })} />
+              <button className="btn yes wide" onClick={() => { call('retas_admin_set_stats', { p_player: edit.id, p_goals: edit.goals, p_assists: edit.assists }, 'Corregido'); setEdit(null); }}>Guardar corrección</button>
+            </>
+          )}
         </Sheet>
       )}
     </>
