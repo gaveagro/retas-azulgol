@@ -143,3 +143,18 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .form .two2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .form .two { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .card-btn.alt { background: transparent; color: #4fc3f7; border-color: #009ee3; }
+
+/* Resultado del partido */
+.scoreline { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 10px 0 6px; }
+.scoreline div { display: flex; align-items: center; gap: 10px; }
+.scoreline b { font-size: 40px; font-variant-numeric: tabular-nums; }
+.scoreline span { font-size: 13px; color: var(--muted); }
+.scoreline i { color: var(--muted); font-style: normal; font-size: 24px; }
+.row-btns input { width: auto; min-width: 0; }
+.mvp-line { margin: 10px 0 0; text-align: center; }
+.stepper { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.stepper .lbl { flex: 1; margin: 0; font-size: 15px; color: var(--text); }
+.stepper .btn { width: 44px; height: 44px; padding: 0; font-size: 22px; }
+.stepper b { min-width: 28px; text-align: center; font-size: 22px; font-variant-numeric: tabular-nums; }
+.statline { font-size: 14px; white-space: nowrap; }
+.list.flat { margin: 6px -14px -4px; background: transparent; border: 0; }

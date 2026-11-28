@@ -188,7 +188,7 @@ export default function App() {
     ['partido', 'Partido', '📅'],
     ['pagos', 'Pagos', '💸'],
     ['equipos', 'Equipos', '👕'],
-    ['calificar', 'Calificar', '⭐'],
+    ['calificar', state.match?.ratings_open ? 'Resultado' : 'Calificar', '⭐'],
     ...(isAdmin ? [['admin', 'Admin', '⚙️']] : []),
   ];
 
@@ -206,7 +206,15 @@ export default function App() {
       </header>
       <main>
         {tab === 'partido' && <InstallBanner />}
-        {tab === 'partido' && <RateNudge token={token} total={state.players.length - 1} go={() => setTab('calificar')} />}
+        {tab === 'partido' && state.match?.ratings_open ? (
+          <button className="card nudge" onClick={() => setTab('calificar')}>
+            <span className="grow">
+              <b>⚽ Ya terminó el partido</b>
+              <small>Anota tus goles y asistencias, vota por el MVP y ve el marcador.</small>
+            </span>
+            <span>›</span>
+          </button>
+        ) : tab === 'partido' && <RateNudge token={token} total={state.players.length - 1} go={() => setTab('calificar')} />}
         {!state.match ? (
           <NoMatch isAdmin={isAdmin} go={() => setTab('admin')} />
         ) : tab === 'partido' ? (
@@ -665,20 +673,27 @@ function Calificar({ state, act, token, setTab, setToast }) {
   const others = played.filter((r) => r.player_id !== state.me.id);
   const done = others.filter((r) => state.my_ratings[r.player_id]).length;
 
-  if (!m.ratings_open || !iPlayed)
+  if (m.ratings_open && !iPlayed)
+    return (
+      <>
+        <MatchStats state={state} token={token} setToast={setToast} />
+        <p className="hint center-text">Las estrellas del partido son solo para los que jugaron.</p>
+      </>
+    );
+  if (!m.ratings_open)
     return (
       <>
         <InitialRatings state={state} token={token} setTab={setTab} setToast={setToast} />
         <p className="hint center-text">
-          {!m.ratings_open
-            ? 'Las calificaciones del partido se abren solas 1 hora después de que empieza.'
-            : 'Las calificaciones del partido son solo para los que jugaron.'}
+          Goles, asistencias, voto de MVP y estrellas del partido se abren solos 1 hora después de que empieza.
         </p>
       </>
     );
 
   return (
     <>
+      <MatchStats state={state} token={token} setToast={setToast} />
+      <h3>Estrellas</h3>
       <section className="card">
         <div className="eyebrow">¿Cómo jugó cada quien hoy?</div>
         <p className="muted small">1 a 5 estrellas. Es anónimo y sirve para que los equipos salgan parejos la próxima.</p>
@@ -952,12 +967,15 @@ function Perfil({ state, act, token }) {
         <div className="card"><b>{prof?.ratings_given ?? '–'}</b><span>calificaciones dadas</span></div>
       </div>
 
+      <div className="stats">
+        <div className="card"><b>{prof?.goals ?? '–'}</b><span>goles</span></div>
+        <div className="card"><b>{prof?.assists ?? '–'}</b><span>asistencias</span></div>
+        <div className="card"><b>{prof?.mvps ?? '–'}</b><span>veces MVP</span></div>
+      </div>
+
       <h3>Próximamente <span className="pill">ejemplo</span></h3>
       <section className="card preview">
         <div className="stats">
-          <div><b>7</b><span>goles</span></div>
-          <div><b>4</b><span>asistencias</span></div>
-          <div><b>2</b><span>veces MVP</span></div>
           <div><b>🔥 5</b><span>sábados seguidos</span></div>
           <div><b>4.3★</b><span>calificación</span></div>
           <div><b>#3</b><span>en la tabla</span></div>
@@ -968,7 +986,7 @@ function Perfil({ state, act, token }) {
             <div key={title} className="badge"><span>{icon}</span><b>{title}</b><small>{sub}</small></div>
           ))}
         </div>
-        <p className="muted small">Así se verán tus estadísticas cuando empecemos a registrar goles, asistencias y MVP.</p>
+        <p className="muted small">Rachas, insignias y tabla general vienen pronto.</p>
       </section>
 
       {prof?.history?.length > 0 && (
@@ -978,6 +996,7 @@ function Perfil({ state, act, token }) {
             {prof.history.map((h) => (
               <li key={h.starts_at}>
                 <span className="grow">{fmtDate(h.starts_at)}<small>{h.status === 'in' ? (h.team ? (h.team === 'casaca' ? 'Con casaca' : 'Sin casaca') : 'Confirmado') : 'No fue'}</small></span>
+                {(h.goals > 0 || h.assists > 0) && <span className="statline">{h.goals > 0 && `⚽ ${h.goals}`} {h.assists > 0 && `👟 ${h.assists}`}</span>}
                 {h.status === 'in' && (h.paid ? <span className="pill ok">{METHOD[h.paid_method]}</span> : <span className="pill bad">Sin pagar</span>)}
               </li>
             ))}
@@ -1082,6 +1101,140 @@ function CardSettings({ m, act }) {
         </div>
       )}
       {m.card_enabled && <p className="hint">Se suma al que paga con tarjeta, con IVA incluido.</p>}
+    </>
+  );
+}
+
+function Stepper({ value, onChange, label }) {
+  return (
+    <div className="stepper">
+      <span className="lbl">{label}</span>
+      <button className="btn" onClick={() => onChange(Math.max(0, value - 1))} aria-label={'Menos ' + label}>−</button>
+      <b>{value}</b>
+      <button className="btn" onClick={() => onChange(Math.min(30, value + 1))} aria-label={'Más ' + label}>+</button>
+    </div>
+  );
+}
+
+// Después del partido: marcador, goles/asistencias (cada quien los suyos, admins corrigen) y voto de MVP.
+function MatchStats({ state, token, setToast }) {
+  const m = state.match;
+  const d = useDerived(state);
+  const isAdmin = state.me.is_admin;
+  const [sum, setSum] = useState(null);
+  const [mine, setMine] = useState(null);
+  const [score, setScore] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const played = state.rsvps.filter((r) => r.status === 'in' && r.team && d.byId[r.player_id]);
+  const iPlayed = played.some((r) => r.player_id === state.me.id);
+
+  const reload = useCallback(() => rpc('retas_match_summary', { p_token: token, p_match: m.id }).then(setSum).catch(() => {}), [token, m.id]);
+  useEffect(() => { reload(); }, [reload, state]);
+  useEffect(() => {
+    if (!sum) return;
+    if (!mine) { const s = sum.stats[state.me.id]; setMine({ goals: s?.goals ?? 0, assists: s?.assists ?? 0 }); }
+    if (!score) setScore({ c: sum.score_casaca ?? '', s: sum.score_sin ?? '' });
+  }, [sum]); // eslint-disable-line
+
+  const call = async (fn, args, msg) => {
+    try {
+      await rpc(fn, { p_token: token, p_match: m.id, ...args });
+      setToast(msg); setTimeout(() => setToast(''), 2200);
+      reload();
+    } catch (e) { setToast('⚠️ ' + e.message); setTimeout(() => setToast(''), 3500); }
+  };
+
+  if (!sum || !mine) return <section className="card"><div className="spinner" /></section>;
+  const myStat = sum.stats[state.me.id];
+  const votes = sum.mvp_votes || {};
+  const top = Math.max(0, ...Object.values(votes));
+  const leaders = top ? Object.keys(votes).filter((k) => votes[k] === top) : [];
+  const name = (id) => { const p = d.byId[id]; return p ? (p.nickname || p.name.split(' ')[0]) : '?'; };
+  const team = (t) => played.filter((r) => r.team === t).map((r) => r.player_id);
+  const hasScore = sum.score_casaca != null && sum.score_sin != null;
+
+  return (
+    <>
+      <section className="card">
+        <div className="eyebrow">Marcador final</div>
+        <div className="scoreline">
+          <div><span>Con casaca</span><b>{sum.score_casaca ?? '–'}</b></div>
+          <i>–</i>
+          <div><b>{sum.score_sin ?? '–'}</b><span>Sin casaca</span></div>
+        </div>
+        {!hasScore && <p className="muted small center-text">Un admin anota el marcador al terminar.</p>}
+        {isAdmin && (
+          <div className="row-btns">
+            <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Casaca" value={score.c} onChange={(e) => setScore({ ...score, c: e.target.value })} />
+            <input type="number" min="0" inputMode="numeric" className="grow" placeholder="Sin" value={score.s} onChange={(e) => setScore({ ...score, s: e.target.value })} />
+            <button className="btn yes" disabled={score.c === '' || score.s === ''}
+              onClick={() => call('retas_admin_set_score', { p_casaca: Number(score.c), p_sin: Number(score.s) }, 'Marcador guardado')}>Guardar</button>
+          </div>
+        )}
+        {leaders.length > 0 && <p className="mvp-line">⭐ MVP {leaders.length > 1 ? '(empate)' : ''}: <b>{leaders.map(name).join(', ')}</b> · {top} voto{top > 1 ? 's' : ''}</p>}
+      </section>
+
+      {iPlayed && (
+        <section className="card">
+          <div className="eyebrow">Mis números de hoy</div>
+          {myStat?.admin ? (
+            <p className="muted small">Un admin dejó tus números en {myStat.goals} gol{myStat.goals === 1 ? '' : 'es'} y {myStat.assists} asistencia{myStat.assists === 1 ? '' : 's'}. Si no es así, avísale.</p>
+          ) : (
+            <>
+              <Stepper label="⚽ Goles" value={mine.goals} onChange={(goals) => setMine({ ...mine, goals })} />
+              <Stepper label="👟 Asistencias" value={mine.assists} onChange={(assists) => setMine({ ...mine, assists })} />
+              <button className="btn yes wide" onClick={() => call('retas_report_stats', { p_goals: mine.goals, p_assists: mine.assists }, '✓ Guardado')}>
+                {myStat ? 'Actualizar' : 'Guardar'}
+              </button>
+              {myStat && <p className="muted small center-text">✓ guardado: {myStat.goals} goles, {myStat.assists} asistencias</p>}
+            </>
+          )}
+        </section>
+      )}
+
+      {iPlayed && (
+        <section className="card">
+          <div className="eyebrow">Vota por el MVP</div>
+          <p className="muted small">El mejor del partido, de cualquier equipo. No puedes votar por ti y puedes cambiar tu voto.</p>
+          <div className="chips">
+            {played.filter((r) => r.player_id !== state.me.id).map((r) => (
+              <button key={r.player_id} className={'chip' + (sum.my_mvp === r.player_id ? ' on' : '')}
+                onClick={() => call('retas_vote_mvp', { p_votee: r.player_id }, '⭐ Voto registrado')}>
+                {name(r.player_id)}{votes[r.player_id] ? ` · ${votes[r.player_id]}` : ''}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <h3>Goles y asistencias</h3>
+      {['casaca', 'sin'].map((t) => (
+        <section key={t} className="card">
+          <div className="eyebrow">{t === 'casaca' ? 'Con casaca' : 'Sin casaca'}</div>
+          <ul className="list flat">
+            {team(t).sort((a, b) => (sum.stats[b]?.goals ?? 0) - (sum.stats[a]?.goals ?? 0)).map((id) => {
+              const s = sum.stats[id];
+              return (
+                <li key={id} onClick={isAdmin ? () => setEdit({ id, goals: s?.goals ?? 0, assists: s?.assists ?? 0 }) : undefined}>
+                  <span className="grow">{d.byId[id].name}{!s && <small>sin anotar</small>}</span>
+                  {s && <span className="statline">{s.goals > 0 && `⚽ ${s.goals}`} {s.assists > 0 && `👟 ${s.assists}`}{!s.goals && !s.assists && '—'}</span>}
+                  {votes[id] > 0 && <span className="pill warn">⭐ {votes[id]}</span>}
+                  {isAdmin && <span className="muted small">✏️</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {isAdmin && <p className="hint">Como admin, toca a cualquiera para corregir sus números. Tu corrección queda fija y el jugador ya no la puede cambiar.</p>}
+
+      {edit && (
+        <Sheet title={d.byId[edit.id].name} onClose={() => setEdit(null)}>
+          <Stepper label="⚽ Goles" value={edit.goals} onChange={(goals) => setEdit({ ...edit, goals })} />
+          <Stepper label="👟 Asistencias" value={edit.assists} onChange={(assists) => setEdit({ ...edit, assists })} />
+          <button className="btn yes wide" onClick={() => { call('retas_admin_set_stats', { p_player: edit.id, p_goals: edit.goals, p_assists: edit.assists }, 'Corregido'); setEdit(null); }}>Guardar corrección</button>
+        </Sheet>
+      )}
     </>
   );
 }
