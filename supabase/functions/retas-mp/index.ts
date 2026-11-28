@@ -36,10 +36,10 @@ async function mp(path: string, init: RequestInit = {}) {
 // Consulta el pago en Mercado Pago y, si está aprobado, lo registra.
 async function settle(paymentId: string) {
   const p = await mp(`/v1/payments/${encodeURIComponent(paymentId)}`);
-  const [matchId, playerId] = String(p.external_reference || "").split(":");
+  const [matchId, playerId, w] = String(p.external_reference || "").split(":");
   if (p.status !== "approved" || !matchId || !playerId) return { paid: false, status: p.status };
   const { error } = await db.rpc("retas_card_mark_paid", {
-    p_match: matchId, p_player: playerId, p_amount: p.transaction_amount, p_payment_id: String(p.id),
+    p_match: matchId, p_player: playerId, p_amount: p.transaction_amount, p_payment_id: String(p.id), p_weeks: Number(w) || 1,
   });
   if (error) throw new Error(error.message);
   return { paid: true, player_id: playerId, match_id: matchId };
@@ -60,15 +60,17 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "create") {
-      const { data: info, error } = await db.rpc("retas_card_checkout", { p_token: body.token, p_match: body.match_id });
+      const { data: info, error } = await db.rpc("retas_card_checkout", { p_token: body.token, p_match: body.match_id, p_weeks: Number(body.weeks) || 1 });
       if (error) return json({ error: error.message }, 400);
       const back = String(body.return_url || "").split("#")[0];
       const date = new Date(info.starts_at).toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" });
       const pref = await mp("/checkout/preferences", {
         method: "POST",
         body: JSON.stringify({
-          items: [{ title: `Reta del sábado ${date} · ${info.name}`, quantity: 1, unit_price: Number(info.total), currency_id: "MXN" }],
-          external_reference: `${info.match_id}:${info.player_id}`,
+          items: [{ title: info.weeks > 1 || info.already_paid
+            ? `Retas del sábado (${info.weeks} sáb. desde ${date}) · ${info.name}`
+            : `Reta del sábado ${date} · ${info.name}`, quantity: 1, unit_price: Number(info.total), currency_id: "MXN" }],
+          external_reference: `${info.match_id}:${info.player_id}:${info.weeks}`,
           notification_url: `${SUPABASE_URL}/functions/v1/retas-mp`,
           statement_descriptor: "RETAS SABADO",
           back_urls: { success: back, failure: back, pending: back },

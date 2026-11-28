@@ -64,6 +64,7 @@ export const inviteText = (name, link) =>
   `📲 *Para tenerla como app en tu celular:*\n` +
   `• iPhone: ábrelo en *Safari* (si se abre en WhatsApp, toca "Abrir en Safari"), luego Compartir ⬆️ → *Agregar a inicio*.\n` +
   `• Android: ábrelo en *Chrome*, menú ⋮ → *Instalar app* o *Agregar a la pantalla principal*.`;
+const me_prepaid = (state) => Number(state.me?.prepaid_weeks || 0);
 const METHOD = { transfer: 'Transferencia', cash: 'Efectivo', prepaid: 'Adelantado', card: 'Tarjeta' };
 const fmtShort = (iso) =>
   new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' });
@@ -285,7 +286,8 @@ function Partido({ state, act }) {
   const gate = () => {
     const names = d.confirmed.map((r, i) => `${i + 1}. ${d.byId[r.player_id].name}`);
     const text = `Hola Jessica, buen día. Esta es la lista para la cancha del ${fmtDate(m.starts_at)} a las ${fmtTime(m.starts_at)}:\n${names.join('\n')}\n¡Gracias!`;
-    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    const phone = (m.gate_phone || '').replace(/\D/g, '');
+    window.open(`https://wa.me/${phone}?text=` + encodeURIComponent(text), '_blank');
   };
 
   const row = (r, i, extra) => {
@@ -353,7 +355,7 @@ function Partido({ state, act }) {
       {isAdmin && (
         <div className="row-btns">
           <button className="btn ghost grow" onClick={share}>Resumen al grupo</button>
-          <button className="btn ghost grow" onClick={gate}>Lista para la caseta</button>
+          <button className="btn ghost grow" onClick={gate}>Lista a Jess (caseta)</button>
         </div>
       )}
       {isAdmin && <p className="hint">Toca a un jugador para marcarlo como que va o no va (si te respondió por WhatsApp).</p>}
@@ -420,9 +422,9 @@ function Pagos({ state, act, setToast, token }) {
   useEffect(() => {
     if (m.card_enabled) rpc('retas_card_quote', { p_token: token, p_match: m.id }).then(setQuote).catch(() => {});
   }, [m.id, m.card_enabled, d.confirmed.length, token]);
-  const payCard = async () => {
+  const payCard = async (weeks = 1) => {
     setPaying(true);
-    const { data, error } = await sb.functions.invoke('retas-mp', { body: { action: 'create', token, match_id: m.id, return_url: window.location.href } });
+    const { data, error } = await sb.functions.invoke('retas-mp', { body: { action: 'create', token, match_id: m.id, weeks, return_url: window.location.href } });
     if (data?.url) { window.location.href = data.url; return; }
     setPaying(false);
     setToast('⚠️ ' + (data?.error || error?.message || 'No se pudo abrir Mercado Pago')); setTimeout(() => setToast(''), 3500);
@@ -482,15 +484,35 @@ function Pagos({ state, act, setToast, token }) {
               >
                 {d.mine.claimed_paid ? 'Deshacer "ya transferí"' : 'Ya transferí'}
               </button>
-              {quote?.enabled && (
-                <button className="btn wide card-btn" disabled={paying} onClick={payCard}>
-                  {paying ? 'Abriendo Mercado Pago…' : `💳 Pagar con tarjeta · ${money(quote.total)}`}
-                  <small>Incluye {money(quote.total - quote.base)} de comisión de Mercado Pago. Se marca pagado solo.</small>
-                </button>
-              )}
               <small className="muted">Si pagas en efectivo, el admin lo marca cuando lo reciba.</small>
             </>
           )}
+        </section>
+      )}
+
+      {quote?.enabled && (
+        <section className="card">
+          <div className="eyebrow">💳 Pagar con tarjeta</div>
+          {d.mine?.paid ? (
+            <>
+              <p className="muted small">Ya pagaste este sábado. Puedes adelantar el siguiente y quedará a tu favor.</p>
+              <button className="btn wide card-btn" disabled={paying} onClick={() => payCard(1)}>
+                {paying ? 'Abriendo Mercado Pago…' : `Adelantar el próximo sábado · ${money(quote.total)}`}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="muted small">Pagar también confirma tu lugar. Se marca pagado solo.</p>
+              <button className="btn wide card-btn" disabled={paying} onClick={() => payCard(1)}>
+                {paying ? 'Abriendo Mercado Pago…' : `Este sábado · ${money(quote.total)}`}
+              </button>
+              <button className="btn wide card-btn alt" disabled={paying} onClick={() => payCard(2)}>
+                {`Este y el próximo · ${money(quote.total2)}`}
+              </button>
+            </>
+          )}
+          <small className="muted">Incluye la comisión de Mercado Pago ({money(quote.total - quote.base)} por sábado aprox.).</small>
+          {me_prepaid(state) > 0 && <p className="ok-text small">Tienes {me_prepaid(state)} sábado(s) a favor.</p>}
         </section>
       )}
 

@@ -142,3 +142,4 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .form input, .form textarea { min-width: 0; max-width: 100%; }
 .form .two2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .form .two { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.card-btn.alt { background: transparent; color: #4fc3f7; border-color: #009ee3; }
