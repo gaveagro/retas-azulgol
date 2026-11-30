@@ -150,7 +150,7 @@ export default function App() {
       <div className="center">
         <div className="logo">⚽</div>
         <h1>Retas del sábado</h1>
-        <p className="muted">Abre el link personal que te mandaron por WhatsApp.</p>
+        <p className="muted">Entra con tu link personal, el que te mandaron por WhatsApp en privado. Si ya instalaste la app, ábrela desde su ícono.</p>
       </div>
     );
   if (err && !state)
@@ -184,11 +184,16 @@ export default function App() {
       </div>
     );
   const isAdmin = state.me.is_admin;
+  // Antes del próximo partido, "Resultado" sigue mostrando el anterior para votar MVP, anotar goles y calificar.
+  const rstate = state.prev && !state.match?.ratings_open
+    ? { ...state, match: state.prev.match, rsvps: state.prev.rsvps, my_ratings: state.prev.my_ratings }
+    : state;
+  const resultOpen = !!rstate.match?.ratings_open;
   const tabs = [
     ['partido', 'Partido', '📅'],
     ['pagos', 'Pagos', '💸'],
     ['equipos', 'Equipos', '👕'],
-    ['calificar', state.match?.ratings_open ? 'Resultado' : 'Calificar', '⭐'],
+    ['calificar', resultOpen ? 'Resultado' : 'Calificar', '⭐'],
     ...(isAdmin ? [['admin', 'Admin', '⚙️']] : []),
   ];
 
@@ -206,10 +211,10 @@ export default function App() {
       </header>
       <main>
         {tab === 'partido' && <InstallBanner />}
-        {tab === 'partido' && state.match?.ratings_open ? (
+        {tab === 'partido' && resultOpen ? (
           <button className="card nudge" onClick={() => setTab('calificar')}>
             <span className="grow">
-              <b>⚽ Ya terminó el partido</b>
+              <b>⚽ {rstate !== state ? `Partido del ${fmtDate(rstate.match.starts_at)}` : 'Ya terminó el partido'}</b>
               <small>Anota tus goles y asistencias, vota por el MVP y ve el marcador.</small>
             </span>
             <span>›</span>
@@ -224,7 +229,7 @@ export default function App() {
         ) : tab === 'equipos' ? (
           <Equipos {...ctx} />
         ) : tab === 'calificar' ? (
-          <Calificar {...ctx} />
+          <Calificar {...ctx} state={rstate} />
         ) : null}
         {tab === 'admin' && isAdmin && <Admin {...ctx} />}
         {tab === 'perfil' && <Perfil {...ctx} />}
@@ -1228,6 +1233,7 @@ function MatchStats({ state, token, setToast }) {
 
   return (
     <>
+      <p className="lbl center-text">Partido del {fmtDate(m.starts_at)}</p>
       <section className="card">
         <div className="eyebrow">Marcador{saved.length > 1 ? 'es' : ' final'}</div>
         {saved.length === 0 && <p className="muted small center-text">Un admin anota el marcador al terminar.</p>}
