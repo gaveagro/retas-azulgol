@@ -24,6 +24,13 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Si la app no carga (p. ej. el celular guardó una versión vieja), recarga una vez.
+      setTimeout(function () {
+        var r = document.getElementById('root');
+        try { if (r && !r.children.length && !sessionStorage.getItem('retas_reload')) { sessionStorage.setItem('retas_reload', '1'); location.reload(); } } catch (e) {}
+      }, 12000);
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

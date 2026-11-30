@@ -89,6 +89,7 @@ function Stars({ value, onChange }) {
 
 export default function App() {
   const [token] = useState(getToken);
+  const [forceLogin, setForceLogin] = useState(false);
   const [state, setState] = useState(null);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState('partido');
@@ -145,14 +146,7 @@ export default function App() {
     [token, load]
   );
 
-  if (!token)
-    return (
-      <div className="center">
-        <div className="logo">⚽</div>
-        <h1>Retas del sábado</h1>
-        <p className="muted">Entra con tu link personal, el que te mandaron por WhatsApp en privado. Si ya instalaste la app, ábrela desde su ícono.</p>
-      </div>
-    );
+  if (!token || forceLogin) return <Login />;
   if (err && !state)
     return (
       <div className="center">
@@ -161,8 +155,9 @@ export default function App() {
           <>
             <h1>Este link no funciona</h1>
             <p className="muted">
-              Puede que se haya cortado al copiarlo. Pide a un admin que te lo reenvíe y ábrelo tocándolo directo en WhatsApp, sin copiar y pegar.
+              Puede que se haya cortado al copiarlo. Entra con tu nombre y PIN, o pide a un admin que te reenvíe tu link.
             </p>
+            <button className="btn yes" onClick={() => { window.history.replaceState({}, '', window.location.pathname); setForceLogin(true); }}>Entrar con mi nombre</button>
           </>
         ) : (
           <>
@@ -211,6 +206,7 @@ export default function App() {
       </header>
       <main>
         {tab === 'partido' && <InstallBanner />}
+        {tab === 'partido' && <PinNudge token={token} go={() => setTab('perfil')} />}
         {tab === 'partido' && resultOpen ? (
           <button className="card nudge" onClick={() => setTab('calificar')}>
             <span className="grow">
@@ -942,6 +938,11 @@ function Admin({ state, act, token, setToast }) {
             <label>Sábados pagados por adelantado<input type="number" min="0" value={edit.prepaid_weeks ?? 0} onChange={(e) => setEdit({ ...edit, prepaid_weeks: e.target.value })} /></label>
             <label className="switch"><input type="checkbox" checked={edit.is_admin} onChange={(e) => setEdit({ ...edit, is_admin: e.target.checked })} />Es admin</label>
             {edit.id && <label className="switch"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} />Activo en el grupo</label>}
+            {edit.id && (
+              <button className="btn wide ghost" onClick={async () => { await act('retas_admin_reset_pin', { p_player: edit.id }, 'PIN borrado. Que entre con su link y cree uno nuevo'); }}>
+                Borrar PIN / desbloquear
+              </button>
+            )}
             <button
               className="btn yes wide"
               disabled={!edit.name.trim()}
@@ -1016,7 +1017,7 @@ const SAMPLE_BADGES = [
   ['⭐', 'MVP', 'El más votado del partido'],
 ];
 
-function Perfil({ state, act, token }) {
+function Perfil({ state, act, token, setToast }) {
   const me = state.me;
   const [prof, setProf] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -1078,7 +1079,8 @@ function Perfil({ state, act, token }) {
           </ul>
         </>
       )}
-      <p className="hint">Entras con tu link personal. No lo compartas: quien lo tenga puede confirmar por ti.</p>
+      <PinCard token={token} setToast={setToast} />
+      <p className="hint">Entras con tu link personal o con tu nombre y PIN. No los compartas: quien los tenga puede confirmar por ti.</p>
       {editing && (
         <Sheet title="Editar perfil" onClose={() => setEditing(false)}>
           <ProfileForm me={me} cta="Guardar" onSave={(p) => { act('retas_update_profile', { p }, 'Perfil guardado'); setEditing(false); }} />
@@ -1358,5 +1360,144 @@ function MatchStats({ state, token, setToast }) {
         </Sheet>
       )}
     </>
+  );
+}
+
+
+const enterWith = (t) => {
+  try { localStorage.setItem('retas_token', t); } catch {}
+  window.location.replace(window.location.pathname + '?t=' + encodeURIComponent(t));
+};
+const norm = (x) => (x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function PinInput({ value, onChange, autoFocus }) {
+  return (
+    <input className="pin" type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={4} placeholder="••••" autoFocus={autoFocus}
+      value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+  );
+}
+
+// Entrada sin link personal: eliges tu nombre; la primera vez creas un PIN, después entras con él desde cualquier celular.
+function Login() {
+  const [who, setWho] = useState(null);
+  const [err, setErr] = useState('');
+  const [q, setQ] = useState('');
+  const [pick, setPick] = useState(null);
+  const [pin, setPin] = useState('');
+  const [pin2, setPin2] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { rpc('retas_who', {}).then(setWho).catch((e) => setErr(e.message)); }, []);
+
+  const go = async () => {
+    setBusy(true); setErr('');
+    try {
+      if (pick.state === 'new') enterWith(await rpc('retas_claim', { p_player: pick.id, p_pin: pin }));
+      else {
+        const r = await rpc('retas_pin_login', { p_player: pick.id, p_pin: pin });
+        if (r.token) enterWith(r.token); else { setErr(r.error); setPin(''); }
+      }
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  if (!who) return <div className="center">{err ? <p className="muted">{err}</p> : <div className="spinner" />}</div>;
+  if (pick)
+    return (
+      <div className="center login">
+        <div className="logo">⚽</div>
+        <h1>Hola, {pick.nickname || pick.name}</h1>
+        {pick.state === 'link' ? (
+          <>
+            <p className="muted">Tú ya entraste antes con tu link personal. Ábrelo desde WhatsApp y en tu perfil crea un PIN; así podrás entrar desde aquí en cualquier celular.</p>
+            <p className="muted small">¿No encuentras tu link? Pídeselo a un admin.</p>
+          </>
+        ) : pick.state === 'new' ? (
+          <>
+            <p className="muted">Es tu primera vez. Crea un PIN de 4 números: con tu nombre y ese PIN entras desde cualquier celular.</p>
+            <label className="lbl">Tu PIN<PinInput value={pin} onChange={setPin} autoFocus /></label>
+            <label className="lbl">Repítelo<PinInput value={pin2} onChange={setPin2} /></label>
+            {pin2.length === 4 && pin !== pin2 && <p className="warn small">No coinciden</p>}
+            <button className="btn yes big wide" disabled={busy || pin.length !== 4 || pin !== pin2} onClick={go}>Crear PIN y entrar</button>
+          </>
+        ) : (
+          <>
+            <p className="muted">Escribe tu PIN de 4 números.</p>
+            <PinInput value={pin} onChange={setPin} autoFocus />
+            <button className="btn yes big wide" disabled={busy || pin.length !== 4} onClick={go}>Entrar</button>
+            <p className="muted small">¿Lo olvidaste? Pide a un admin que lo borre y crea uno nuevo desde tu link.</p>
+          </>
+        )}
+        {err && <p className="warn">{err}</p>}
+        <button className="btn ghost" onClick={() => { setPick(null); setPin(''); setPin2(''); setErr(''); }}>← No soy yo</button>
+      </div>
+    );
+  const list = who.filter((p) => !q || norm(p.name + ' ' + (p.nickname || '')).includes(norm(q)));
+  return (
+    <div className="app login-list">
+      <div className="center-text">
+        <div className="logo">⚽</div>
+        <h1>Retas del sábado</h1>
+        <p className="muted">¿Quién eres? Toca tu nombre.</p>
+      </div>
+      <input placeholder="Buscar nombre o apodo" value={q} onChange={(e) => setQ(e.target.value)} />
+      <ul className="list">
+        {list.map((p) => (
+          <li key={p.id} className="tap" onClick={() => setPick(p)}>
+            <Avatar name={p.name} />
+            <span className="grow">{p.name}{p.nickname && <small>"{p.nickname}"</small>}</span>
+            {p.state === 'new' && <span className="pill ok">Primera vez</span>}
+            <span>›</span>
+          </li>
+        ))}
+      </ul>
+      <p className="hint">¿No apareces? Pide a un admin que te agregue.</p>
+    </div>
+  );
+}
+
+function usePin(token) {
+  const [has, setHas] = useState(null);
+  const reload = useCallback(() => rpc('retas_has_pin', { p_token: token }).then(setHas).catch(() => {}), [token]);
+  useEffect(() => { reload(); }, [reload]);
+  return [has, reload];
+}
+
+function PinNudge({ token, go }) {
+  const [has] = usePin(token);
+  if (has !== false) return null;
+  return (
+    <button className="card nudge" onClick={go}>
+      <span className="grow">
+        <b>🔑 Crea tu PIN</b>
+        <small>Para entrar desde cualquier celular con tu nombre, sin buscar tu link.</small>
+      </span>
+      <span>›</span>
+    </button>
+  );
+}
+
+function PinCard({ token, setToast }) {
+  const [has, reload] = usePin(token);
+  const [pin, setPin] = useState('');
+  const save = async () => {
+    try {
+      await rpc('retas_set_pin', { p_token: token, p_pin: pin });
+      setPin(''); reload();
+      setToast('🔑 PIN guardado'); setTimeout(() => setToast(''), 2200);
+    } catch (e) { setToast('⚠️ ' + e.message); setTimeout(() => setToast(''), 3500); }
+  };
+  if (has == null) return null;
+  return (
+    <section className="card">
+      <div className="eyebrow">🔑 {has ? 'Tu PIN' : 'Crea tu PIN'}</div>
+      <p className="muted small">
+        {has ? 'Ya tienes PIN: entras desde cualquier celular con tu nombre y tu PIN. Si quieres, cámbialo aquí.'
+             : 'Con un PIN de 4 números entras desde cualquier celular eligiendo tu nombre, sin necesitar tu link.'}
+      </p>
+      <div className="row-btns">
+        <PinInput value={pin} onChange={setPin} />
+        <button className="btn yes" disabled={pin.length !== 4} onClick={save}>{has ? 'Cambiar' : 'Guardar'}</button>
+      </div>
+    </section>
   );
 }

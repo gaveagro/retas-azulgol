@@ -164,3 +164,9 @@ h3 { margin: 22px 4px 8px; font-size: 14px; color: var(--muted); text-transform:
 .round-edit > input { margin-top: 6px; }
 .list li.tap { cursor: pointer; }
 .list li .btn.small { flex: none; }
+.login { gap: 10px; max-width: 360px; margin: 0 auto; }
+.login .lbl { display: block; text-align: left; width: 100%; }
+input.pin { font-size: 28px; letter-spacing: 12px; text-align: center; max-width: 200px; margin: 6px auto; display: block; }
+.row-btns input.pin { margin: 0; flex: 1; max-width: none; font-size: 22px; }
+.login-list { padding-top: 24px; }
+.login-list > input { margin: 12px 0; }
