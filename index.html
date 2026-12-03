@@ -25,10 +25,25 @@
   <body>
     <div id="root"></div>
     <script>
-      // Si la app no carga (p. ej. el celular guardó una versión vieja), recarga una vez.
+      // Polyfills mínimos para celulares con Chrome/WebView viejo.
+      (function () {
+        if (typeof globalThis === 'undefined') { window.globalThis = window; }
+        if (!Object.fromEntries) Object.fromEntries = function (it) { var o = {}; Array.from(it).forEach(function (kv) { o[kv[0]] = kv[1]; }); return o; };
+        function at(n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return n < 0 || n >= this.length ? undefined : this[n]; }
+        [Array.prototype, String.prototype].forEach(function (p) { if (!p.at) Object.defineProperty(p, 'at', { value: at, writable: true, configurable: true }); });
+      })();
+      // Si la app no carga: recarga una vez; si sigue sin cargar, explica qué hacer.
+      var retasErr = '';
+      window.addEventListener('error', function (e) { retasErr = retasErr || (e && e.message) || ''; });
       setTimeout(function () {
         var r = document.getElementById('root');
-        try { if (r && !r.children.length && !sessionStorage.getItem('retas_reload')) { sessionStorage.setItem('retas_reload', '1'); location.reload(); } } catch (e) {}
+        if (!r || r.children.length) return;
+        var again = false;
+        try { again = !!sessionStorage.getItem('retas_reload'); if (!again) { sessionStorage.setItem('retas_reload', '1'); location.reload(); return; } } catch (e) {}
+        r.innerHTML = '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#e8f2ec;background:#0b1410;font-family:sans-serif">' +
+          '<div style="font-size:48px">⚽</div><h2>La app no cargó en este navegador</h2>' +
+          '<p style="color:#8fb5a0">Actualiza <b>Google Chrome</b> desde Play Store y vuelve a abrir tu link. Si lo abriste desde WhatsApp, toca los 3 puntitos y elige <b>Abrir en Chrome</b>.</p>' +
+          (retasErr ? '<p style="color:#5f7d6c;font-size:12px">' + String(retasErr).slice(0, 120).replace(/</g, '&lt;') + '</p>' : '') + '</div>';
       }, 12000);
     </script>
     <script type="module" src="/src/main.jsx"></script>
