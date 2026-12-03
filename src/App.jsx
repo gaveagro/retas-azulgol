@@ -827,7 +827,7 @@ function Admin({ state, act, token, setToast }) {
 
   const newMatch = () =>
     saveMatch(
-      { starts_at: nextSaturday930(), rsvp_closes_at: new Date(new Date(nextSaturday930()).getTime() - 7 * 3600e3).toISOString(), pay_deadline: beforeGame(2), venue: m?.venue || 'Azul Gol', cost: m?.cost || 1023, max_players: m?.max_players || 16, min_players: m?.min_players || 12, payment_info: m?.payment_info || '' },
+      { starts_at: nextSaturday930(), rsvp_closes_at: new Date(new Date(nextSaturday930()).getTime() - 7 * 3600e3).toISOString(), pay_deadline: null, venue: m?.venue || 'Azul Gol', cost: m?.cost || 1023, max_players: m?.max_players || 16, min_players: m?.min_players || 12, payment_info: m?.payment_info || '' },
       'Partido creado'
     );
 
